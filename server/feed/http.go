@@ -39,12 +39,12 @@ func getBytes(ctx context.Context, client *http.Client, url string) ([]byte, err
 		client = defaultHTTP
 	}
 	var last error
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := 0; attempt < 6; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
-			case <-time.After(time.Duration(attempt) * 400 * time.Millisecond):
+			case <-time.After(time.Duration(attempt) * 800 * time.Millisecond):
 			}
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -72,7 +72,7 @@ func getBytes(ctx context.Context, client *http.Client, url string) ([]byte, err
 			snippet = snippet[:180]
 		}
 		herr := &HTTPStatusError{Status: resp.StatusCode, URL: url, Body: snippet}
-		if resp.StatusCode == 429 || resp.StatusCode >= 500 {
+		if resp.StatusCode == 429 || resp.StatusCode == 418 || resp.StatusCode >= 500 {
 			last = herr
 			continue
 		}

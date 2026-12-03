@@ -74,6 +74,7 @@ func DefaultCandleSources(client *http.Client) []CandleSource {
 func DefaultRecentSources(client *http.Client) []RecentSource {
 	return []RecentSource{
 		VisionREST{HTTP: client},
+		FapiWWW{HTTP: client},
 		OKXPublic{HTTP: client},
 		BybitPublic{HTTP: client},
 	}

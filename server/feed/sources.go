@@ -147,6 +147,39 @@ func (v VisionREST) fetchRange(ctx context.Context, symbol, interval string, sta
 	return SortDedupCandles(all), nil
 }
 
+// FapiWWW is the public USDT-M futures kline API on www.binance.com.
+// fapi.binance.com returns HTTP 451 from this host, but this path works and
+// covers futures-only symbols such as 1000PEPEUSDT that data-api.binance.vision
+// spot klines reject. Local paper-mode fix; not pushed.
+type FapiWWW struct {
+	BaseURL string
+	HTTP    *http.Client
+}
+
+func (f FapiWWW) Name() string { return "binance-fapi-www" }
+
+func (f FapiWWW) base() string {
+	if f.BaseURL != "" {
+		return f.BaseURL
+	}
+	return "https://www.binance.com"
+}
+
+func (f FapiWWW) Recent(ctx context.Context, symbol, interval string, limit int) ([]Candle, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	if limit > 1500 {
+		limit = 1500
+	}
+	u := fmt.Sprintf("%s/fapi/v1/klines?symbol=%s&interval=%s&limit=%d", f.base(), url.QueryEscape(symbol), url.QueryEscape(interval), limit)
+	body, err := getBytes(ctx, f.HTTP, u)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBinanceKlineJSON(body)
+}
+
 // OKXPublic reads public swap candles and funding from OKX.
 type OKXPublic struct {
 	BaseURL string

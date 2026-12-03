@@ -81,6 +81,7 @@ func cmdStatus(args []string) error {
 	fs.SetOutput(io.Discard)
 	configPath := fs.String("config", "", "path to paper.json")
 	dbPath := fs.String("db", "", "ledger sqlite path")
+	_ = fs.Bool("json", false, "accepted for compatibility; status is always JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -243,6 +244,7 @@ func runPaper(ctx context.Context, cfg Config, once bool) error {
 		if err := ctx.Err(); err != nil {
 			return nil
 		}
+		fmt.Fprintf(os.Stderr, "paper tick starting at %s interval=%s\n", time.Now().UTC().Format(time.RFC3339), cfg.Interval)
 		if err := paperOnce(ctx, cfg, store, broker, &state, g); err != nil {
 			return err
 		}
@@ -262,6 +264,12 @@ func runPaper(ctx context.Context, cfg Config, once bool) error {
 		if once {
 			return nil
 		}
+		step, err := feed.IntervalMS(cfg.Interval)
+		if err != nil {
+			step = 3_600_000
+		}
+		wake := nextBarDeadline(time.Now().UTC(), time.Duration(step)*time.Millisecond)
+		fmt.Fprintf(os.Stderr, "paper tick done at %s; next decision at %s\n", time.Now().UTC().Format(time.RFC3339), wake.Format(time.RFC3339))
 		if err := sleepUntilNext(ctx, cfg.Interval); err != nil {
 			return nil
 		}
@@ -275,15 +283,20 @@ func paperOnce(ctx context.Context, cfg Config, store *paper.Store, broker *pape
 	series := map[string]rules.Series{}
 	funding := map[string][]feed.Funding{}
 	var newest int64
+	var loadFailed []string
 	for _, sym := range cfg.Symbols {
 		limit := 400
 		cs, src, err := feed.LoadRecent(ctx, sym, cfg.Interval, limit, nil, nil)
 		if err != nil {
-			return err
+			fmt.Fprintf(os.Stderr, "paper %s load failed this tick (%v); last_bars kept, retry next tick\n", sym, err)
+			loadFailed = append(loadFailed, sym)
+			continue
 		}
 		closed, _ := feed.SplitForming(cs, time.Now().UTC())
 		if len(closed) == 0 {
-			return fmt.Errorf("%s: no closed candles from %s", sym, src)
+			fmt.Fprintf(os.Stderr, "paper %s no closed candles from %s this tick; last_bars kept, retry next tick\n", sym, src)
+			loadFailed = append(loadFailed, sym)
+			continue
 		}
 		fmt.Fprintf(os.Stderr, "paper %s %d closed bars via %s\n", sym, len(closed), src)
 		series[sym] = rules.Prepare(closed, cfg.params())
@@ -309,15 +322,19 @@ func paperOnce(ctx context.Context, cfg Config, store *paper.Store, broker *pape
 		}
 		funding[sym] = hist.Funding
 	}
+	if len(series) == 0 {
+		return fmt.Errorf("no symbols loaded this tick: %s", strings.Join(loadFailed, ","))
+	}
 	sess := &sim.Session{
-		Broker:   broker,
-		Params:   cfg.params(),
-		Limits:   cfg.limits(),
-		Gate:     g,
-		Regimes:  state.Regimes,
-		Pending:  state.Pending,
-		KillFile: cfg.KillFile,
-		LastBars: state.LastBars,
+		Broker:      broker,
+		Params:      cfg.params(),
+		Limits:      cfg.limits(),
+		Gate:        g,
+		Regimes:     state.Regimes,
+		Pending:     state.Pending,
+		KillFile:    cfg.KillFile,
+		LastBars:    state.LastBars,
+		DecisionLog: os.Stderr,
 	}
 	if err := sess.Run(ctx, sim.RunInput{
 		Series:  series,
@@ -525,20 +542,38 @@ func toCostRows(evs []gate.CostEvent) []paper.CostRow {
 	return out
 }
 
+// nextBarDeadline is 5s after the next interval close, so recent klines can settle.
+func nextBarDeadline(now time.Time, step time.Duration) time.Time {
+	now = now.UTC()
+	return now.Truncate(step).Add(step).Add(5 * time.Second)
+}
+
 func sleepUntilNext(ctx context.Context, interval string) error {
-	step, err := feed.IntervalMS(interval)
+	stepMS, err := feed.IntervalMS(interval)
 	if err != nil {
-		step = 3_600_000
+		stepMS = 3_600_000
 	}
-	now := time.Now().UTC()
-	next := now.Truncate(time.Duration(step) * time.Millisecond).Add(time.Duration(step) * time.Millisecond).Add(5 * time.Second)
-	timer := time.NewTimer(time.Until(next))
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
+	step := time.Duration(stepMS) * time.Millisecond
+	// Cap each wait so a paused or restored box still notices a bar that
+	// closed while the process was frozen. A single long Timer can miss that.
+	const poll = 60 * time.Second
+	for {
+		now := time.Now().UTC()
+		next := nextBarDeadline(now, step)
+		d := time.Until(next)
+		if d <= 0 {
+			return nil
+		}
+		if d > poll {
+			d = poll
+		}
+		timer := time.NewTimer(d)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
 	}
 }
 
