@@ -138,11 +138,15 @@ func loadState(c *Config) (*State, error) {
 	}
 	if st.Settings.MaxPositions == 0 {
 		st.Settings = DefaultSettings(c)
-		if ns, _, err := st.Settings.Merge(c.SettingsDefaults, c.Caps); err == nil {
-			st.Settings = ns
-		} else {
+	}
+	// Re-apply desk.json settings_defaults on every load so operator overrides
+	// (e.g. min_confidence, safety_penalty_scale) survive a restart with the ledger intact.
+	if len(c.SettingsDefaults) > 0 {
+		ns, _, err := st.Settings.Merge(c.SettingsDefaults, c.Caps)
+		if err != nil {
 			return nil, fmt.Errorf("settings_defaults: %w", err)
 		}
+		st.Settings = ns
 	}
 	st.Settings = st.Settings.Clamp(c.Caps)
 	if st.Meta == nil {

@@ -216,9 +216,12 @@ func (d *Desk) execEntry(ctx context.Context, p PendingEntry) {
 		fail("no mark price")
 		return
 	}
+	long := dc.Action == "LONG"
+	adverse := 0.0
 	if p.ExecuteAt > p.AcceptedAt && p.RefPrice > 0 {
-		if mv := math.Abs(mark-p.RefPrice) / p.RefPrice * 100; mv > s.PriceStabilityPct {
-			fail("signal confirmation failed: price moved %.2f%% (> %.2f%%) during the wait", mv, s.PriceStabilityPct)
+		adverse = adverseMovePct(long, p.RefPrice, mark)
+		if adverse > s.PriceStabilityPct {
+			fail("signal confirmation failed: price moved %.2f%% against the trade (> %.2f%%) during the wait", adverse, s.PriceStabilityPct)
 			return
 		}
 	}
@@ -248,17 +251,19 @@ func (d *Desk) execEntry(ctx context.Context, p PendingEntry) {
 		fail("cannot load candles: %s", sd.err)
 		return
 	}
-	long := dc.Action == "LONG"
 	conf := dc.Confidence
 	var warns []Warn
+	rawPen, cut := 0.0, 0.0
 	if s.EntrySafety {
 		sv := entrySafety(long, sd.tf5, sd.oi, mark, s)
-		conf -= sv.Penalty
+		rawPen = sv.Penalty
+		cut = appliedSafetyPenalty(rawPen, s.SafetyPenaltyScale, adverse, s.PriceStabilityPct)
+		conf -= cut
 		warns = sv.Warnings
 	}
 	if conf < s.MinConfidence {
-		fail("confidence %.0f after safety penalties (%.0f given, %d warnings: %v) is below min_confidence %.0f",
-			conf, dc.Confidence, len(warns), warnNames(warns), s.MinConfidence)
+		fail("confidence %.0f after safety penalties (%.0f given, raw -%.0f scaled to -%.0f, %d warnings: %v) is below min_confidence %.0f",
+			conf, dc.Confidence, rawPen, cut, len(warns), warnNames(warns), s.MinConfidence)
 		return
 	}
 	lev := dc.Leverage
