@@ -174,7 +174,14 @@ func cmdKill(args []string, on bool) error {
 			}
 		}
 	}
-	return cmdStatus([]string{"--config", configPathOr(cfg), "--db", cfg.DBPath})
+	statusArgs := []string{}
+	if *configPath != "" {
+		statusArgs = append(statusArgs, "--config", *configPath)
+	}
+	if cfg.DBPath != "" {
+		statusArgs = append(statusArgs, "--db", cfg.DBPath)
+	}
+	return cmdStatus(statusArgs)
 }
 
 func cmdPaper(args []string) error {
@@ -241,7 +248,9 @@ func runPaper(ctx context.Context, cfg Config, once bool) error {
 		}
 		st := paper.StatusOf(broker, "paper", killSet(cfg.KillFile), 0)
 		if g != nil && g.Budget != nil {
-			_ = store.AddCosts(toCostRows(g.Budget.Drain()))
+			if err := store.AddCosts(toCostRows(g.Budget.Drain())); err != nil {
+				return err
+			}
 			day := time.Now().UTC().Truncate(24 * time.Hour)
 			if spent, err := store.SpentSince(day); err == nil {
 				st.LLMCostTodayUSD = spent
@@ -566,11 +575,4 @@ func dirOf(path string) string {
 		return "."
 	}
 	return path[:i]
-}
-
-func configPathOr(cfg Config) string {
-	if _, err := os.Stat("paper.json"); err == nil {
-		return "paper.json"
-	}
-	return ""
 }

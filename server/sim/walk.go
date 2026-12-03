@@ -3,6 +3,8 @@ package sim
 import (
 	"context"
 	"fmt"
+	"runtime"
+	"sync"
 	"time"
 
 	"auto-trader-ahh/feed"
@@ -160,38 +162,64 @@ func WalkForward(ctx context.Context, series map[string]rules.Series, funding ma
 }
 
 func pickParams(ctx context.Context, series map[string]rules.Series, funding map[string][]feed.Funding, from, to int64, initial, feeBps, slipBps float64, limits paper.Limits, base rules.Params, grid []rules.Params, interval string) (rules.Params, float64, int, string) {
+	type scored struct {
+		sharpe float64
+		n      int
+		ok     bool
+	}
+	scores := make([]scored, len(grid))
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for i, p := range grid {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		go func(i int, p rules.Params) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			// Each candidate reads the shared indicator arrays and writes only
+			// its own broker. ADX and ATR multiples live on the series params.
+			tuned := retarget(series, p)
+			sess := &Session{
+				Broker: paper.NewBroker(initial, feeBps, slipBps),
+				Params: p,
+				Limits: limits,
+			}
+			if err := sess.Run(ctx, RunInput{Series: tuned, Funding: funding, FromMS: from, ToMS: to, Flatten: true}); err != nil {
+				return
+			}
+			_, _, _, sharpe, n, _ := Summarize(initial, sess.points, sess.Broker.Trades, interval)
+			if n < 5 {
+				return
+			}
+			scores[i] = scored{sharpe: sharpe, n: n, ok: true}
+		}(i, p)
+	}
+	wg.Wait()
+
 	best := base.Normalize()
 	bestSharpe := -1e9
 	bestTrades := 0
 	found := false
-	for _, p := range grid {
-		if err := ctx.Err(); err != nil {
-			break
-		}
-		// Indicators depend on the parameter set, so each candidate is prepared
-		// by the caller only for the base set. Rebuild when the grid changes
-		// EMA lengths. The default grid keeps EMAs fixed and only changes ADX
-		// and ATR multiples, which At() reads from Params on the series.
-		tuned := retarget(series, p)
-		sess := &Session{
-			Broker: paper.NewBroker(initial, feeBps, slipBps),
-			Params: p,
-			Limits: limits,
-		}
-		if err := sess.Run(ctx, RunInput{Series: tuned, Funding: funding, FromMS: from, ToMS: to, Flatten: true}); err != nil {
+	// Scan in grid order so ties resolve the same way as a serial search.
+	for i, p := range grid {
+		sc := scores[i]
+		if !sc.ok {
 			continue
 		}
-		_, _, _, sharpe, n, _ := Summarize(initial, sess.points, sess.Broker.Trades, interval)
-		if n < 5 {
-			continue
-		}
-		if !found || sharpe > bestSharpe+1e-9 || (sharpe == bestSharpe && n > bestTrades) {
+		if !found || sc.sharpe > bestSharpe+1e-9 || (sc.sharpe == bestSharpe && sc.n > bestTrades) {
 			best = p.Normalize()
 			best.ADXMin = p.ADXMin
 			best.ATRStopMult = p.ATRStopMult
 			best.ATRTakeMult = p.ATRTakeMult
-			bestSharpe = sharpe
-			bestTrades = n
+			bestSharpe = sc.sharpe
+			bestTrades = sc.n
 			found = true
 		}
 	}

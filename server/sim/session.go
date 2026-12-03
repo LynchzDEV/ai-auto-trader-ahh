@@ -211,7 +211,7 @@ func (s *Session) decide(e barEvent, ser rules.Series) {
 	eq, _ := s.Broker.Equity(s.Broker.Marks)
 	var dec decision.Decision
 	if s.Gate == nil || s.Gate.Mode == "" || s.Gate.Mode == gate.ModeRules {
-		dec = rules.Decide(e.sym, posSide, eq, snap, s.Params)
+		dec = rules.Eval(e.sym, posSide, eq, snap, s.Params)
 	} else {
 		got, _, err := s.Gate.Decide(context.Background(), gate.Input{
 			Symbol:       e.sym,
@@ -225,7 +225,7 @@ func (s *Session) decide(e barEvent, ser rules.Series) {
 		})
 		if err != nil {
 			s.skip("gate")
-			dec = rules.Decide(e.sym, posSide, eq, snap, s.Params)
+			dec = rules.Eval(e.sym, posSide, eq, snap, s.Params)
 		} else {
 			dec = got
 		}

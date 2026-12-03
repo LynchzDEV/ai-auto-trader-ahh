@@ -179,14 +179,27 @@ func (s Series) At(i int) Snapshot {
 	return snap
 }
 
+// holdReason is a constant so the backtest hot path does not format a string
+// on the vast majority of bars, which are holds.
+const holdReason = "rules: hold"
+
 // Decide turns a snapshot plus the current position into one decision.
 // posSide is "", "long", or "short". equity is mark-to-market equity.
 func Decide(symbol, posSide string, equity float64, snap Snapshot, p Params) decision.Decision {
-	p = p.Normalize()
+	return eval(symbol, posSide, equity, snap, p.Normalize())
+}
+
+// Eval is Decide for a caller that already normalized params.
+// Hold decisions reuse one reason string. Entries and exits still describe themselves.
+func Eval(symbol, posSide string, equity float64, snap Snapshot, p Params) decision.Decision {
+	return eval(symbol, posSide, equity, snap, p)
+}
+
+func eval(symbol, posSide string, equity float64, snap Snapshot, p Params) decision.Decision {
 	hold := decision.Decision{
 		Symbol:    symbol,
 		Action:    decision.ActionHold,
-		Reasoning: "rules: no entry",
+		Reasoning: holdReason,
 	}
 	if !snap.Ready {
 		hold.Reasoning = "rules: indicators not ready"
@@ -207,7 +220,6 @@ func Decide(symbol, posSide string, equity float64, snap Snapshot, p Params) dec
 		}
 	}
 	if posSide != "" || (snap.Signal != "long" && snap.Signal != "short") {
-		hold.Reasoning = fmt.Sprintf("rules: hold regime=%s signal=%s rsi=%.1f adx=%.1f", snap.Regime, snap.Signal, snap.RSI, snap.ADX)
 		return hold
 	}
 	notional := equity * p.PositionPct / 100

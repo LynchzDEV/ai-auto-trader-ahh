@@ -66,6 +66,7 @@ type Broker struct {
 	Positions    map[string]*Position
 	Trades       []Trade
 	DayKey       string
+	dayNum       int64
 	DayStart     float64
 	Halted       bool
 	Killed       bool
@@ -92,23 +93,104 @@ func NewBroker(equity, feeBps, slippageBps float64) *Broker {
 }
 
 // Equity returns mark-to-market equity and unrealized PnL.
+// Two or fewer positions are summed in symbol order without a heap allocation.
 func (b *Broker) Equity(marks map[string]float64) (float64, float64) {
-	eq := b.Cash
-	var unreal float64
-	for sym, pos := range b.Positions {
-		px := pos.Entry
-		if marks != nil {
-			if p, ok := marks[sym]; ok && p > 0 {
-				px = p
-			}
-		} else if pos.Mark > 0 {
-			px = pos.Mark
+	switch len(b.Positions) {
+	case 0:
+		return b.Cash, 0
+	case 1:
+		for sym, pos := range b.Positions {
+			u := pos.mtm(marks, sym)
+			eq := b.Cash
+			eq += pos.Margin + u
+			return eq, u
 		}
-		u := pos.Unrealized(px)
-		unreal += u
-		eq += pos.Margin + u
+	case 2:
+		var s1, s2 string
+		var p1, p2 *Position
+		i := 0
+		for sym, pos := range b.Positions {
+			if i == 0 {
+				s1, p1 = sym, pos
+			} else {
+				s2, p2 = sym, pos
+			}
+			i++
+		}
+		if s1 > s2 {
+			s1, s2 = s2, s1
+			p1, p2 = p2, p1
+		}
+		u1 := p1.mtm(marks, s1)
+		u2 := p2.mtm(marks, s2)
+		eq := b.Cash
+		eq += p1.Margin + u1
+		eq += p2.Margin + u2
+		return eq, u1 + u2
+	default:
+		eq := b.Cash
+		var unreal float64
+		for _, sym := range b.symbols() {
+			pos := b.Positions[sym]
+			u := pos.mtm(marks, sym)
+			unreal += u
+			eq += pos.Margin + u
+		}
+		return eq, unreal
 	}
-	return eq, unreal
+	return b.Cash, 0
+}
+
+func (p *Position) mtm(marks map[string]float64, sym string) float64 {
+	px := p.Entry
+	if marks != nil {
+		if v, ok := marks[sym]; ok && v > 0 {
+			px = v
+		}
+	} else if p.Mark > 0 {
+		px = p.Mark
+	}
+	return p.Unrealized(px)
+}
+
+func (b *Broker) symbols() []string {
+	n := len(b.Positions)
+	if n == 0 {
+		return nil
+	}
+	if n == 1 {
+		for s := range b.Positions {
+			return []string{s}
+		}
+	}
+	if n == 2 {
+		var a, c string
+		i := 0
+		for s := range b.Positions {
+			if i == 0 {
+				a = s
+			} else {
+				c = s
+			}
+			i++
+		}
+		if a > c {
+			a, c = c, a
+		}
+		return []string{a, c}
+	}
+	syms := make([]string, 0, n)
+	for s := range b.Positions {
+		syms = append(syms, s)
+	}
+	for i := 1; i < len(syms); i++ {
+		j := i
+		for j > 0 && syms[j] < syms[j-1] {
+			syms[j], syms[j-1] = syms[j-1], syms[j]
+			j--
+		}
+	}
+	return syms
 }
 
 // Unrealized is the open gross PnL at mid price, before exit costs.
@@ -187,9 +269,6 @@ func (b *Broker) Close(symbol string, mid float64, ts int64, reason string) (*Tr
 	exitFee := exit * pos.Qty * b.FeeRate
 	net := gross - pos.EntryFee - exitFee - pos.Funding
 	b.Cash += pos.Margin + gross - exitFee
-	if b.Cash < 0 {
-		b.Cash = 0
-	}
 	b.Fees += exitFee
 	b.Realized += net
 	if reason == "liquidation" {
@@ -269,11 +348,18 @@ func (b *Broker) Mark(marks map[string]float64) {
 // once equity is down dailyLossPct from the day-start equity.
 func (b *Broker) RollDay(ts int64, dailyLossPct float64) {
 	eq, _ := b.Equity(b.Marks)
-	day := time.UnixMilli(ts).UTC().Format("2006-01-02")
-	if b.DayKey != day {
-		b.DayKey = day
-		b.DayStart = eq
-		b.Halted = false
+	// Integer UTC day avoids formatting a date on every bar. The formatted
+	// key is refreshed only when the day number changes, and it matches
+	// time.UnixMilli(ts).UTC().Format("2006-01-02").
+	dayNum := ts / 86_400_000
+	if dayNum != b.dayNum || b.DayKey == "" {
+		day := time.UnixMilli(ts).UTC().Format("2006-01-02")
+		b.dayNum = dayNum
+		if b.DayKey != day {
+			b.DayKey = day
+			b.DayStart = eq
+			b.Halted = false
+		}
 	}
 	if b.Killed || dailyLossPct <= 0 || b.DayStart <= 0 {
 		return

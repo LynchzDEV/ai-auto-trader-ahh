@@ -113,6 +113,39 @@ func TestDebateMajority(t *testing.T) {
 	}
 }
 
+// Replaying a cached decision must not consume the daily budget. Charging
+// cache hits was the original order of the checks, and it exhausted the cap
+// before a repeat of the same bar could be replayed.
+func TestPropCacheReplayDoesNotSpend(t *testing.T) {
+	ai := &fakeAI{model: "fake", resp: decisionXML("open_long")}
+	g := &Gate{
+		Mode:    ModeLLM,
+		Clients: []mcp.AIClient{ai},
+		Budget:  NewBudget(1, 0.2),
+		Cache:   NewCache(),
+		Limits:  limits(),
+	}
+	in := Input{
+		Symbol: "BTCUSDT", BarOpen: 100, Equity: 10000, Snap: longSnap(), Params: rules.DefaultParams(), Limits: limits(),
+	}
+	if _, _, err := g.Decide(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		meta := Meta{}
+		_, meta, err := g.Decide(context.Background(), in)
+		if err != nil || !meta.Cached {
+			t.Fatalf("replay %d meta %+v err %v", i, meta, err)
+		}
+	}
+	if ai.calls != 1 {
+		t.Fatalf("calls %d", ai.calls)
+	}
+	if !g.Budget.Allow(time.Now().UTC(), 0.8) {
+		t.Fatal("cache replays consumed budget")
+	}
+}
+
 func TestRulesModeMakesNoCall(t *testing.T) {
 	ai := &fakeAI{resp: decisionXML("open_long")}
 	g := &Gate{Mode: ModeRules, Clients: []mcp.AIClient{ai}, Budget: NewBudget(1, 0.01)}
