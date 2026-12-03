@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"auto-trader-ahh/api"
+	"auto-trader-ahh/cli"
 	"auto-trader-ahh/config"
 	"auto-trader-ahh/events"
 	"auto-trader-ahh/logger"
@@ -17,6 +18,23 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "setup", "status", "paper", "backtest", "kill", "unkill", "help", "-h", "--help":
+			if err := cli.Execute(os.Args[1:]); err != nil {
+				fmt.Fprintf(os.Stderr, "error: %v\n", err)
+				os.Exit(1)
+			}
+			return
+		case "serve":
+			runServer()
+			return
+		}
+	}
+	runServer()
+}
+
+func runServer() {
 	// Initialize logger broadcaster
 	broadcaster := logger.GetBroadcaster()
 	// Write to both stderr (standard) and our broadcaster

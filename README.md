@@ -148,6 +148,66 @@ auto-trader-ahh/
 *   **Components**: Shadcn/UI, Lucide Icons
 *   **Visualization**: Recharts, D3
 
+## Paper mode on a Linux box
+
+Binance futures REST and the spot REST API return **HTTP 451** from many cloud regions, and Bybit's public API is often blocked there too. This tree can still paper-trade and backtest without any exchange API key.
+
+Market data is tried in this order:
+
+1. Binance USDT-M futures archives on `data.binance.vision` (works from a 451 host)
+2. Binance spot archives on the same host
+3. `data-api.binance.vision` public klines
+4. OKX public swap candles and funding
+5. Bybit public linear klines (kept as a fallback; currently HTTP 403 from CloudFront in blocked regions)
+
+Paper fills charge taker fees and adverse slippage, apply funding while a perp is open, and write positions, closed trades, and equity to SQLite. Live Binance order placement stays off unless `LIVE_TRADING=true`. Do not set that flag on a box that cannot reach Binance, and do not put real keys in the repo.
+
+### One-command setup
+
+From the repository root:
+
+```bash
+./setup.sh
+```
+
+That builds `server/bin/ahh`, creates `server/data`, and copies `server/paper.example.json` to `server/paper.json` when it is missing.
+
+```bash
+cd server
+./bin/ahh status          # JSON: positions, realized PnL, unrealized PnL
+./bin/ahh paper --once    # one closed bar, no API keys, rules only
+./bin/ahh backtest        # previous 24 complete months, BTCUSDT and ETHUSDT
+./bin/ahh backtest --walk-forward
+./bin/ahh kill            # flatten on the next bar and refuse new entries
+./bin/ahh unkill
+```
+
+`status` prints JSON only. An assistant can read `equity`, `realized_pnl`, `unrealized_pnl`, `positions`, `killed`, and `halted` without scraping logs.
+
+### How a decision is made
+
+The same loop runs in paper mode and in backtests:
+
+1. A rules engine (EMA 20/50, RSI reclaim, ADX regime, ATR stop and target) decides on the closed bar.
+2. The order fills at the **next bar's open**, with fees and slippage.
+3. If the bar touches both the stop and the target, the stop is used.
+4. An LLM is called only when a rules entry fires or the regime changes, and only if today's estimated spend is under `llm_daily_budget_usd`. Quiet bars do not call a model. Responses are cached and can be replayed with `--mode replay`.
+5. `decision_mode` defaults to `rules`, which spends nothing. `llm` and `debate` are opt-in and require `OPENROUTER_API_KEY`. Debate needs two or more `models`.
+
+Risk limits in `paper.json`: `max_position_pct` (notional versus equity), `max_open_positions`, `daily_loss_pct` (stops new entries for the UTC day), `max_leverage`, and the `data/KILL` file.
+
+### Backtest
+
+```bash
+cd server
+./bin/ahh backtest --from 2024-12-01 --to 2026-11-30 --symbols BTCUSDT,ETHUSDT
+./bin/ahh backtest --from 2024-12-01 --to 2026-11-30 --walk-forward
+```
+
+The command prints JSON: net PnL, max drawdown, win rate, trade count, Sharpe, and buy-and-hold. Walk-forward chooses ADX and ATR-stop settings on a train window and locks them for the next test window. Rules mode does not call an LLM. The numbers are whatever that run produces; a losing result is still a successful run.
+
+`ahh serve` is the existing HTTP API. It does not place Binance orders unless `LIVE_TRADING=true`.
+
 ## Getting Started
 
 ### Prerequisites

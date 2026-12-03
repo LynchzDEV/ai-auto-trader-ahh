@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -247,9 +248,9 @@ func (c *BinanceClient) fetchLeverageBrackets(ctx context.Context) {
 	var brackets []struct {
 		Symbol   string `json:"symbol"`
 		Brackets []struct {
-			Bracket        int     `json:"bracket"`
-			InitialLeverage int    `json:"initialLeverage"`
-			NotionalCap    float64 `json:"notionalCap"`
+			Bracket         int     `json:"bracket"`
+			InitialLeverage int     `json:"initialLeverage"`
+			NotionalCap     float64 `json:"notionalCap"`
 		} `json:"brackets"`
 	}
 	if err := json.Unmarshal(body, &brackets); err != nil {
@@ -459,7 +460,29 @@ func (c *BinanceClient) sign(params url.Values) string {
 	return signature
 }
 
+// liveOrdersEnabled is the explicit opt-in for Binance account mutations
+// (orders, cancels, leverage). It is off unless LIVE_TRADING=true.
+// Paper mode never sets it and never calls this path.
+func liveOrdersEnabled() bool {
+	return os.Getenv("LIVE_TRADING") == "true"
+}
+
+func rejectLiveMutation(method, endpoint string) error {
+	if liveOrdersEnabled() || method == http.MethodGet || method == http.MethodHead || method == "" {
+		return nil
+	}
+	e := strings.ToLower(endpoint)
+	if strings.Contains(e, "order") || strings.Contains(e, "/leverage") {
+		return errors.New("Binance order placement is disabled (set LIVE_TRADING=true to allow it). Paper mode does not use this path")
+	}
+	return nil
+}
+
 func (c *BinanceClient) doRequest(ctx context.Context, method, endpoint string, params url.Values, signed bool) ([]byte, error) {
+	if err := rejectLiveMutation(method, endpoint); err != nil {
+		return nil, err
+	}
+
 	var reqURL string
 	var body io.Reader
 

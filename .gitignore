@@ -43,6 +43,8 @@ dist/
 
 # Data
 data/
+server/bin/
+server/paper.json
 *.db
 *.sqlite
 *.sqlite3
