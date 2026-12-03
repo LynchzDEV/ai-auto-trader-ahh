@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"auto-trader-ahh/paper"
@@ -38,6 +39,8 @@ type Config struct {
 	ATRStopMult       float64  `json:"atr_stop_mult"`
 	ATRTakeMult       float64  `json:"atr_take_mult"`
 	PositionPct       float64  `json:"position_pct"`
+	RSILong           float64  `json:"rsi_long_reclaim"`
+	RSIShort          float64  `json:"rsi_short_reclaim"`
 }
 
 // DefaultConfig is the safe paper profile: rules only, no exchange keys.
@@ -89,6 +92,8 @@ func (c Config) params() rules.Params {
 		ADXMin:      c.ADXMin,
 		ATRStopMult: c.ATRStopMult,
 		ATRTakeMult: c.ATRTakeMult,
+		RSILong:     c.RSILong,
+		RSIShort:    c.RSIShort,
 		Leverage:    c.Leverage,
 		PositionPct: c.PositionPct,
 	}).Normalize()
@@ -131,6 +136,18 @@ func loadConfig(path string) (Config, error) {
 	}
 	if cfg.InitialEquity <= 0 {
 		cfg.InitialEquity = 10000
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		root := filepath.Dir(abs)
+		resolve := func(p string) string {
+			if p == "" || filepath.IsAbs(p) {
+				return p
+			}
+			return filepath.Join(root, p)
+		}
+		cfg.DBPath = resolve(cfg.DBPath)
+		cfg.CacheDir = resolve(cfg.CacheDir)
+		cfg.KillFile = resolve(cfg.KillFile)
 	}
 	return cfg, nil
 }

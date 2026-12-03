@@ -5,8 +5,10 @@ package sim
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"sort"
+	"time"
 
 	"auto-trader-ahh/decision"
 	"auto-trader-ahh/feed"
@@ -17,16 +19,17 @@ import (
 
 // Session is the shared decision loop.
 type Session struct {
-	Broker   *paper.Broker
-	Params   rules.Params
-	Limits   paper.Limits
-	Gate     *gate.Gate
-	Regimes  map[string]string
-	Pending  map[string]paper.Pending
-	KillFile string
-	LastBars map[string]int64
-	Skips    map[string]int
-	points   []point
+	Broker      *paper.Broker
+	Params      rules.Params
+	Limits      paper.Limits
+	Gate        *gate.Gate
+	Regimes     map[string]string
+	Pending     map[string]paper.Pending
+	KillFile    string
+	LastBars    map[string]int64
+	Skips       map[string]int
+	DecisionLog io.Writer // optional; paper mode logs one line per decided bar
+	points      []point
 }
 
 type point struct {
@@ -229,6 +232,18 @@ func (s *Session) decide(e barEvent, ser rules.Series) {
 		} else {
 			dec = got
 		}
+	}
+	if s.DecisionLog != nil {
+		pos := posSide
+		if pos == "" {
+			pos = "flat"
+		}
+		fmt.Fprintf(s.DecisionLog, "decision %s bar=%s ready=%t regime=%s signal=%s adx=%.2f rsi=%.2f ema=%.6g/%.6g atr=%.6g px=%.6g pos=%s -> %s (%s)\n",
+			e.sym,
+			time.UnixMilli(e.c.OpenTime).UTC().Format(time.RFC3339),
+			snap.Ready, snap.Regime, snap.Signal,
+			snap.ADX, snap.RSI, snap.EMAFast, snap.EMASlow, snap.ATR, snap.Price,
+			pos, dec.Action, dec.Reasoning)
 	}
 	s.queue(e, ser, dec, eq)
 }

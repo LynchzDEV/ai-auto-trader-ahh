@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -80,5 +81,40 @@ func TestDefaultWindowIsTwoYearsEndingLastMonth(t *testing.T) {
 	}
 	if to.Before(time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)) || to.After(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)) {
 		t.Fatal(to)
+	}
+}
+
+func TestNextBarDeadline(t *testing.T) {
+	step := 4 * time.Hour
+	cases := []struct {
+		now, want string
+	}{
+		{"2026-12-03T05:58:49Z", "2026-12-03T08:00:05Z"},
+		{"2026-12-03T08:00:00Z", "2026-12-03T12:00:05Z"},
+		{"2026-12-03T08:00:04Z", "2026-12-03T12:00:05Z"},
+		{"2026-12-03T12:00:05Z", "2026-12-03T16:00:05Z"},
+		{"2026-12-03T14:12:00Z", "2026-12-03T16:00:05Z"},
+	}
+	for _, c := range cases {
+		now, err := time.Parse(time.RFC3339, c.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := nextBarDeadline(now, step).Format(time.RFC3339)
+		if got != c.want {
+			t.Fatalf("now=%s got=%s want=%s", c.now, got, c.want)
+		}
+	}
+}
+
+func TestSleepUntilNextRespectsCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	if err := sleepUntilNext(ctx, "4h"); err == nil {
+		t.Fatal("expected cancel")
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("slept too long")
 	}
 }

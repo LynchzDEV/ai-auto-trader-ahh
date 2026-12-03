@@ -153,6 +153,7 @@ func WalkForward(ctx context.Context, series map[string]rules.Series, funding ma
 	}
 	oos.WinningTrades = wins
 	oos.LosingTrades = n - wins
+	fillWorst(&oos, trades, initial)
 	return &WalkForwardResult{
 		TrainDays: trainDays,
 		TestDays:  testDays,

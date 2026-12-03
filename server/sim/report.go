@@ -10,35 +10,39 @@ import (
 
 // Report is the honest performance summary for one rules or walk-forward run.
 type Report struct {
-	Label          string         `json:"label"`
-	Symbols        []string       `json:"symbols"`
-	Interval       string         `json:"interval"`
-	From           string         `json:"from"`
-	To             string         `json:"to"`
-	DataSource     string         `json:"data_source,omitempty"`
-	FundingSource  string         `json:"funding_source,omitempty"`
-	FundingPoints  int            `json:"funding_points"`
-	Mode           string         `json:"mode"`
-	Bars           int            `json:"bars"`
-	InitialEquity  float64        `json:"initial_equity"`
-	FinalEquity    float64        `json:"final_equity"`
-	NetPnL         float64        `json:"net_pnl"`
-	NetPnLPct      float64        `json:"net_pnl_pct"`
-	MaxDrawdownPct float64        `json:"max_drawdown_pct"`
-	WinRatePct     float64        `json:"win_rate_pct"`
-	TradeCount     int            `json:"trade_count"`
-	WinningTrades  int            `json:"winning_trades"`
-	LosingTrades   int            `json:"losing_trades"`
-	Sharpe         float64        `json:"sharpe"`
-	SharpeBasis    string         `json:"sharpe_basis"`
-	BuyHoldPct     float64        `json:"buy_and_hold_pct"`
-	BuyHoldBasis   string         `json:"buy_and_hold_basis"`
-	FeesPaid       float64        `json:"fees_paid"`
-	FundingPaid    float64        `json:"funding_paid"`
-	Liquidations   int            `json:"liquidations"`
-	LLMCalls       int            `json:"llm_calls"`
-	Skipped        map[string]int `json:"skipped,omitempty"`
-	SymbolStats    []SymbolStats  `json:"symbol_stats,omitempty"`
+	Label            string         `json:"label"`
+	Symbols          []string       `json:"symbols"`
+	Interval         string         `json:"interval"`
+	From             string         `json:"from"`
+	To               string         `json:"to"`
+	DataSource       string         `json:"data_source,omitempty"`
+	FundingSource    string         `json:"funding_source,omitempty"`
+	FundingPoints    int            `json:"funding_points"`
+	Mode             string         `json:"mode"`
+	Bars             int            `json:"bars"`
+	InitialEquity    float64        `json:"initial_equity"`
+	FinalEquity      float64        `json:"final_equity"`
+	NetPnL           float64        `json:"net_pnl"`
+	NetPnLPct        float64        `json:"net_pnl_pct"`
+	MaxDrawdownPct   float64        `json:"max_drawdown_pct"`
+	WinRatePct       float64        `json:"win_rate_pct"`
+	TradeCount       int            `json:"trade_count"`
+	WinningTrades    int            `json:"winning_trades"`
+	LosingTrades     int            `json:"losing_trades"`
+	Sharpe           float64        `json:"sharpe"`
+	SharpeBasis      string         `json:"sharpe_basis"`
+	BuyHoldPct       float64        `json:"buy_and_hold_pct"`
+	BuyHoldBasis     string         `json:"buy_and_hold_basis"`
+	FeesPaid         float64        `json:"fees_paid"`
+	FundingPaid      float64        `json:"funding_paid"`
+	Liquidations     int            `json:"liquidations"`
+	LLMCalls         int            `json:"llm_calls"`
+	WorstTradePnL    float64        `json:"worst_trade_pnl"`
+	WorstTradePct    float64        `json:"worst_trade_pct"`
+	WorstTradeSymbol string         `json:"worst_trade_symbol,omitempty"`
+	WorstTradeReason string         `json:"worst_trade_reason,omitempty"`
+	Skipped          map[string]int `json:"skipped,omitempty"`
+	SymbolStats      []SymbolStats  `json:"symbol_stats,omitempty"`
 }
 
 // SymbolStats breaks a portfolio run down by market.
@@ -137,6 +141,7 @@ func (s *Session) Report(label, interval, mode string, from, to int64, candles m
 		SymbolStats:    stats,
 		FundingPoints:  fundingN,
 	}
+	fillWorst(&rep, s.Broker.Trades, s.Broker.Initial)
 	if s.Gate != nil {
 		rep.LLMCalls = s.Gate.Calls
 		if rep.Mode == "" {
@@ -286,4 +291,22 @@ func Summarize(initial float64, pts []point, trades []paper.Trade, interval stri
 		winRate = float64(wins) / float64(tradesN) * 100
 	}
 	return
+}
+
+func fillWorst(rep *Report, trades []paper.Trade, initial float64) {
+	var worst *paper.Trade
+	for i := range trades {
+		if worst == nil || trades[i].NetPnL < worst.NetPnL {
+			worst = &trades[i]
+		}
+	}
+	if worst == nil {
+		return
+	}
+	rep.WorstTradePnL = worst.NetPnL
+	if initial > 0 {
+		rep.WorstTradePct = worst.NetPnL / initial * 100
+	}
+	rep.WorstTradeSymbol = worst.Symbol
+	rep.WorstTradeReason = worst.Reason
 }
