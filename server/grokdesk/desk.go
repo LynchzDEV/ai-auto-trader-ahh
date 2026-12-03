@@ -174,6 +174,7 @@ func (d *Desk) Cycle(ctx context.Context) error {
 			d.logf("scanner error: %v", err)
 		}
 	}
+	d.runRules(ctx, now, true)
 	syms, src := d.requestSymbols(now)
 	data := map[string]*symData{}
 	for _, s := range syms {
@@ -346,6 +347,10 @@ func (d *Desk) managePosition(sym string, closed []feed.Candle, now time.Time) {
 	roe := favPct(pos.Side, pos.Entry, px) * float64(pos.Leverage)
 	if m.PeakROE >= s.MinProfitForDD && m.PeakROE > 0 && (m.PeakROE-roe)/m.PeakROE*100 >= s.DrawdownCloseThr {
 		d.closePos(sym, px, nowMS, "profit_drawdown")
+		return
+	}
+	if m.HoldUntil > 0 && nowMS >= m.HoldUntil {
+		d.closePos(sym, px, nowMS, "rule_max_hold")
 		return
 	}
 	if s.MaxHold && float64(nowMS-pos.OpenTime)/60000 >= s.MaxHoldMins {

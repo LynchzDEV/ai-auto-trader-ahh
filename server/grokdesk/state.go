@@ -51,6 +51,7 @@ type PosMeta struct {
 	RequestID     string  `json:"request_id"`
 	OpenedAt      int64   `json:"opened_at_ms"`
 	LastBar       int64   `json:"last_bar_open_ms"`
+	HoldUntil     int64   `json:"hold_until_ms,omitempty"` // rule entries: close at this time
 }
 
 // PendingEntry is an accepted entry waiting for signal confirmation.
@@ -122,6 +123,7 @@ type State struct {
 	Cycles       int                 `json:"cycles"`
 	Results      []Result            `json:"recent_results"`
 	Started      int64               `json:"started_ms"`
+	Rules        RulesState          `json:"rules"`
 }
 
 func (c *Config) statePath() string { return c.path("state", "state.json") }

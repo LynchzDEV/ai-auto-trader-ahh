@@ -104,6 +104,8 @@ type ScannerConfig struct {
 	SeedRankLimit    int      `json:"seed_rank_limit"`
 	ExcludeSymbols   []string `json:"exclude_symbols"`
 	MaxRequestSymbol int      `json:"max_request_symbols"`
+	// ScoreMode "plain": rank by 0.5*range24 + 0.3*|chg24| + 3*log10(qv24/1e6), no clamps and no OI (matches the backtest universe).
+	ScoreMode string `json:"score_mode"`
 }
 
 // Config is the desk file (desk.json).
@@ -124,6 +126,7 @@ type Config struct {
 	MinLiquidityUSD    float64       `json:"min_liquidity_usd"`
 	BaseURL            string        `json:"base_url"`
 	Scanner            ScannerConfig `json:"scanner"`
+	Rules              RulesConfig   `json:"rules"`
 	Caps               Caps          `json:"caps"`
 	// SettingsDefaults overrides the settings derived from the strategy file (same keys as Settings).
 	SettingsDefaults map[string]json.RawMessage `json:"settings_defaults"`
@@ -211,6 +214,27 @@ func LoadConfig(path string) (*Config, error) {
 	def(&sc.MinQuoteVolUSD, 10_000_000)
 	defI(&sc.SeedRankLimit, 30)
 	defI(&sc.MaxRequestSymbol, 18)
+	rc := &cfg.Rules
+	if rc.Name == "" {
+		rc.Name = "wick_combo"
+	}
+	def(&rc.RiskPct, 2.5)
+	def(&rc.MaxMarginPct, 20)
+	defI(&rc.MinBars, 220)
+	defI(&rc.TopN, sc.TopN)
+	for i := range rc.Legs {
+		l := &rc.Legs[i]
+		if l.Side == "" {
+			l.Side = "both"
+		}
+		if l.Name == "" {
+			l.Name = fmt.Sprintf("leg%d", i+1)
+		}
+		def(&l.SLATR, 3)
+	}
+	if rc.Enabled && len(rc.Legs) == 0 {
+		return nil, fmt.Errorf("rules.enabled but no rules.legs")
+	}
 	k := &cfg.Caps
 	defI(&k.MaxLeverage, 20)
 	def(&k.MaxPositionPct, 50)
