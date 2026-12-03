@@ -1,13 +1,13 @@
 # Passive Income Ahh - Server
 
-Go backend for the AI-powered trading platform.
+Go backend for the AI-powered trading platform. Setup that matches this tree is in [../AGENTS.md](../AGENTS.md). Paper mode does not need API keys. The HTTP stack is `net/http` in `api/` (not Gin). SQLite is `modernc.org/sqlite`; the image build sets `CGO_ENABLED=0`.
 
 ## Architecture
 
 ```
 server/
 ├── ai/            # Legacy OpenRouter client
-├── api/           # HTTP API (Gin framework)
+├── api/           # HTTP API (net/http)
 ├── backtest/      # Backtesting engine
 ├── config/        # Configuration loading
 ├── data/          # SQLite database storage
@@ -24,32 +24,32 @@ server/
 ## Quick Start
 
 ```bash
-# Install dependencies
-go mod download
+# From the repository root. Writes server/paper.json if missing and builds server/bin/ahh.
+./setup.sh
 
-# Copy and configure environment
-cp .env.example .env
-# Edit .env with your API keys
+# From server/. Paper desk, no exchange key.
+./bin/ahh status
+./bin/ahh paper --once
 
-# Build
-go build -o server .
-
-# Run
-./server
+# HTTP API. Copy the repo-root .env.example to server/.env first.
+go build -o bin/ahh .
+./bin/ahh serve
 ```
 
 ## Environment Variables
 
 | Variable | Description | Required |
 |----------|-------------|----------|
-| `OPENROUTER_API_KEY` | OpenRouter API key | Yes |
-| `OPENROUTER_MODEL` | AI model (e.g., `deepseek/deepseek-chat`) | Yes |
-| `BINANCE_API_KEY` | Binance Futures API key | Yes |
-| `BINANCE_SECRET_KEY` | Binance Futures secret | Yes |
+| `OPENROUTER_API_KEY` | OpenRouter API key. Required for paper modes `llm` and `debate`, not for `rules` or grokdesk. | No |
+| `OPENROUTER_MODEL` | AI model used by the HTTP server | No (default: `deepseek/deepseek-v3.2`) |
+| `BINANCE_API_KEY` | Binance Futures API key for the HTTP server | No |
+| `BINANCE_SECRET_KEY` | Binance Futures secret | No |
 | `BINANCE_TESTNET` | Use testnet (`true`/`false`) | No (default: `true`) |
+| `LIVE_TRADING` | Must be `true` before order placement is allowed | No (default: off) |
 | `API_PORT` | Server port | No (default: `8080`) |
-| `LEVERAGE` | Default leverage | No (default: `5`) |
+| `LEVERAGE` | Default leverage for the HTTP server | No (default: `5`) |
 | `TRADING_INTERVAL` | Minutes between AI cycles | No (default: `5`) |
+| `ACCESS_PASSKEY` | Dashboard gate. Required when `BINANCE_TESTNET=false`. | No |
 
 ## API Endpoints
 
@@ -152,8 +152,8 @@ air
 # Run tests
 go test ./...
 
-# Build for production
-CGO_ENABLED=1 go build -o server .
+# Build for production (pure Go sqlite; cgo is not required)
+CGO_ENABLED=0 go build -o bin/ahh .
 ```
 
 ## Binance Testnet
