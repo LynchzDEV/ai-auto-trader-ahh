@@ -39,6 +39,9 @@ type Settings struct {
 	MinVolRatioPct float64 `json:"min_volume_ratio_pct"`
 	MaxWick        int     `json:"max_wick_rejection_count"`
 	ResSupPct      float64 `json:"resistance_support_pct"`
+	// SafetyPenaltyScale multiplies entry-safety points subtracted from confidence
+	// at confirmation/execution (1 = full Palm penalties, 0.5 = half). Unset (0) means 1.
+	SafetyPenaltyScale float64 `json:"safety_penalty_scale"`
 
 	TrailingDefault bool    `json:"default_trailing_stop"`
 	TrailActivate   float64 `json:"default_trailing_activate_pct"`
@@ -89,6 +92,7 @@ func DefaultSettings(c *Config) Settings {
 		HighConfThreshold:  nz(rc.HighConfidenceThreshold, 90),
 		PriceStabilityPct:  nz(rc.PriceStabilityCheckPct, 0.5),
 		EntrySafety:        rc.EnableEntrySafetyChecks,
+		SafetyPenaltyScale: 1,
 		MinEMASpread:       nz(rc.MinEMASpreadPct, 0.15),
 		MinVolRatioPct:     nz(rc.MinVolumeRatioPct, 40),
 		MaxWick:            orInt(rc.MaxWickRejectionCount, 4),
@@ -139,6 +143,10 @@ func (s Settings) Clamp(k Caps) Settings {
 	s.ConfirmDelaySec = int(clampF(float64(s.ConfirmDelaySec), 0, 600))
 	s.HighConfThreshold = clampF(s.HighConfThreshold, 50, 100)
 	s.PriceStabilityPct = clampF(s.PriceStabilityPct, 0.1, 10)
+	if s.SafetyPenaltyScale <= 0 {
+		s.SafetyPenaltyScale = 1
+	}
+	s.SafetyPenaltyScale = clampF(s.SafetyPenaltyScale, 0.05, 1)
 	s.TrailActivate = clampF(s.TrailActivate, 0, 100)
 	s.TrailDistance = clampF(s.TrailDistance, 0.1, 50)
 	s.MinHoldMins = clampF(s.MinHoldMins, 0, 1440)

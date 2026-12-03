@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"math"
 	"testing"
 	"time"
 
@@ -101,5 +102,67 @@ func TestIndicatorsAndAggregate(t *testing.T) {
 	}
 	if got := aggregate(cs, 15*60*1000, 3); len(got) != 40 {
 		t.Fatalf("aggregate bars = %d", len(got))
+	}
+}
+
+func TestAdverseMovePct(t *testing.T) {
+	if g := adverseMovePct(true, 100, 101.5); g != 0 {
+		t.Fatalf("favorable long should be 0, got %v", g)
+	}
+	if g := adverseMovePct(true, 100, 98.5); math.Abs(g-1.5) > 1e-9 {
+		t.Fatalf("adverse long: got %v", g)
+	}
+	if g := adverseMovePct(false, 100, 98.5); g != 0 {
+		t.Fatalf("favorable short should be 0, got %v", g)
+	}
+	if g := adverseMovePct(false, 100, 101.5); math.Abs(g-1.5) > 1e-9 {
+		t.Fatalf("adverse short: got %v", g)
+	}
+}
+
+func TestAppliedSafetyPenaltyScaleAndAdverseOverride(t *testing.T) {
+	// Halved when the confirm window did not move against us past 1%.
+	if g := appliedSafetyPenalty(15, 0.5, 0.4, 1); math.Abs(g-7.5) > 1e-9 {
+		t.Fatalf("halved: got %v", g)
+	}
+	if g := appliedSafetyPenalty(35, 0.5, 0, 1); math.Abs(g-17.5) > 1e-9 {
+		t.Fatalf("halved 35: got %v", g)
+	}
+	// Full penalty if the move against us already exceeded the 1% threshold.
+	if g := appliedSafetyPenalty(15, 0.5, 1.2, 1); g != 15 {
+		t.Fatalf("full on adverse: got %v", g)
+	}
+}
+
+func TestLoosenedGateWouldAcceptPriorRejects(t *testing.T) {
+	minConf, scale := 60.0, 0.5
+	// STRK 21:55: 74 given, momentum-exhaustion -15 → was 59 < 70; now 66.5 >= 60.
+	if got := 74 - appliedSafetyPenalty(15, scale, 0, 1); got < minConf {
+		t.Fatalf("STRK should pass: %.1f", got)
+	}
+	// ALGO 22:19: 82 given, late-entry -25 + wick -10 → was 47 < 70; now 64.5 >= 60.
+	if got := 82 - appliedSafetyPenalty(35, scale, 0, 1); got < minConf {
+		t.Fatalf("ALGO should pass: %.1f", got)
+	}
+}
+
+func TestDeskDefaultsOverrideMinConfidenceAndScale(t *testing.T) {
+	d := testDesk(t)
+	s := DefaultSettings(&Config{Caps: d.C.Caps})
+	if s.MinConfidence != 70 || s.SafetyPenaltyScale != 1 {
+		t.Fatalf("Palm-derived defaults: min_conf=%v scale=%v", s.MinConfidence, s.SafetyPenaltyScale)
+	}
+	ns, _, err := s.Merge(map[string]json.RawMessage{
+		"min_confidence":       []byte("60"),
+		"safety_penalty_scale": []byte("0.5"),
+	}, d.C.Caps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ns.MinConfidence != 60 || ns.SafetyPenaltyScale != 0.5 {
+		t.Fatalf("desk override failed: min_conf=%v scale=%v", ns.MinConfidence, ns.SafetyPenaltyScale)
+	}
+	if d.C.Caps.MaxLeverage != 20 || d.C.Caps.DailyLossPct != 20 || d.C.Caps.MaxDrawdownPct != 40 {
+		t.Fatalf("hard caps drifted: %+v", d.C.Caps)
 	}
 }

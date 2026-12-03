@@ -91,3 +91,35 @@ func entrySafety(long bool, tf *TF, oi *OIInfo, price float64, s Settings) Safet
 	}
 	return v
 }
+
+// adverseMovePct is the percent the mark moved against the trade from ref (0 if flat or favorable).
+func adverseMovePct(long bool, ref, mark float64) float64 {
+	if ref <= 0 || mark <= 0 {
+		return 0
+	}
+	if long {
+		if mark >= ref {
+			return 0
+		}
+		return (ref - mark) / ref * 100
+	}
+	if mark <= ref {
+		return 0
+	}
+	return (mark - ref) / ref * 100
+}
+
+// appliedSafetyPenalty scales entry-safety points. Full raw penalty is used only when
+// the confirmation-window move against the trade already exceeded the stability threshold.
+func appliedSafetyPenalty(raw, scale, adverse, adverseThr float64) float64 {
+	if adverseThr > 0 && adverse > adverseThr {
+		return raw
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+	if scale > 1 {
+		scale = 1
+	}
+	return raw * scale
+}

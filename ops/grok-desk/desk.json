@@ -46,6 +46,8 @@
     "max_leverage": 20,
     "max_position_pct": 50,
     "max_risk_per_trade_pct": 20,
-    "min_risk_reward": 4
+    "min_risk_reward": 4,
+    "min_confidence": 60,
+    "safety_penalty_scale": 0.5
   }
 }
