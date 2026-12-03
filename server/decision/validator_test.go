@@ -96,12 +96,12 @@ func TestValidateDecision_LeverageRejection(t *testing.T) {
 	}
 
 	tests := []struct {
-		name           string
-		symbol         string
-		leverage       int
-		wantErr        bool
-		errContains    string
-		leverageAfter  int // leverage should NOT change (no auto-adjust)
+		name          string
+		symbol        string
+		leverage      int
+		wantErr       bool
+		errContains   string
+		leverageAfter int // leverage should NOT change (no auto-adjust)
 	}{
 		{
 			name:          "BTC leverage within limit",
@@ -191,115 +191,27 @@ func TestValidateDecision_LeverageRejection(t *testing.T) {
 	}
 }
 
-func TestValidateRiskReward_LongPositions(t *testing.T) {
-	// R:R validation estimates entry as midpoint between SL and TP
-	// This means asymmetric SL/TP placements create different R:R ratios
-	// Example: SL=45000, TP=60000 -> entry~52500 -> risk=7500, reward=7500 -> 1:1
-	// To get 2:1, TP needs to be further from entry than SL
-	tests := []struct {
-		name       string
-		stopLoss   float64
-		takeProfit float64
-		minRatio   float64
-		wantErr    bool
-	}{
-		{
-			name:       "Symmetric SL/TP gives 1:1 R:R",
-			stopLoss:   45000,
-			takeProfit: 55000, // Midpoint entry=50000, risk=5000, reward=5000 -> 1:1
-			minRatio:   1.0,
-			wantErr:    false,
-		},
-		{
-			name:       "Symmetric SL/TP fails 2:1 minimum",
-			stopLoss:   45000,
-			takeProfit: 55000, // 1:1 ratio fails 2:1 minimum
-			minRatio:   2.0,
-			wantErr:    true,
-		},
-		{
-			name:       "No SL/TP - skips validation",
-			stopLoss:   0,
-			takeProfit: 0,
-			minRatio:   3.0,
-			wantErr:    false,
-		},
-		{
-			name:       "Validation disabled (minRatio=0)",
-			stopLoss:   45000,
-			takeProfit: 46000,
-			minRatio:   0,
-			wantErr:    false,
-		},
-		{
-			name:       "R:R exactly at minimum passes",
-			stopLoss:   48000,
-			takeProfit: 52000, // Midpoint=50000, risk=2000, reward=2000 -> 1:1
-			minRatio:   1.0,
-			wantErr:    false,
-		},
+func TestRewardToRiskUsesEntryNotMidpoint(t *testing.T) {
+	// SL 90, entry 100, TP 120 is 2:1. The old midpoint estimate of that same
+	// pair is 105, which is always 1:1 and would reject a 2:1 minimum.
+	got, ok := RewardToRisk(ActionOpenLong, 100, 90, 120)
+	if !ok || got < 1.99 || got > 2.01 {
+		t.Fatalf("ratio %v ok %v", got, ok)
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			d := &Decision{
-				Action:     ActionOpenLong,
-				StopLoss:   tt.stopLoss,
-				TakeProfit: tt.takeProfit,
-			}
-			err := validateRiskReward(d, tt.minRatio)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("validateRiskReward() error = %v, wantErr %v", err, tt.wantErr)
-			}
-		})
+	mid := (90.0 + 120.0) / 2
+	midRatio, midOK := RewardToRisk(ActionOpenLong, mid, 90, 120)
+	if !midOK || midRatio < 0.99 || midRatio > 1.01 {
+		t.Fatalf("midpoint ratio %v", midRatio)
 	}
 }
 
-func TestValidateRiskReward_ShortPositions(t *testing.T) {
-	// For shorts: SL above entry, TP below entry
-	// Same midpoint logic applies
-	tests := []struct {
-		name       string
-		stopLoss   float64
-		takeProfit float64
-		minRatio   float64
-		wantErr    bool
-	}{
-		{
-			name:       "Symmetric SL/TP short gives 1:1",
-			stopLoss:   55000, // Midpoint=50000, SL above
-			takeProfit: 45000, // TP below, risk=5000, reward=5000 -> 1:1
-			minRatio:   1.0,
-			wantErr:    false,
-		},
-		{
-			name:       "Short 1:1 fails 2:1 minimum",
-			stopLoss:   55000,
-			takeProfit: 45000, // 1:1 ratio
-			minRatio:   2.0,
-			wantErr:    true,
-		},
-		{
-			name:       "Short validation disabled",
-			stopLoss:   52000,
-			takeProfit: 48000,
-			minRatio:   0,
-			wantErr:    false,
-		},
+func TestRewardToRiskShort(t *testing.T) {
+	got, ok := RewardToRisk(ActionOpenShort, 100, 110, 80)
+	if !ok || got < 1.99 || got > 2.01 {
+		t.Fatalf("ratio %v ok %v", got, ok)
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			d := &Decision{
-				Action:     ActionOpenShort,
-				StopLoss:   tt.stopLoss,
-				TakeProfit: tt.takeProfit,
-			}
-			err := validateRiskReward(d, tt.minRatio)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("validateRiskReward() error = %v, wantErr %v", err, tt.wantErr)
-			}
-		})
+	if _, ok := RewardToRisk(ActionOpenShort, 100, 90, 80); ok {
+		t.Fatal("stop on the wrong side must fail")
 	}
 }
 

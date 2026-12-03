@@ -2,7 +2,6 @@ package decision
 
 import (
 	"fmt"
-	"log"
 )
 
 // ValidActions is the set of valid trading actions
@@ -124,57 +123,39 @@ func validateOpeningDecision(d *Decision, cfg *ValidationConfig) error {
 	return nil
 }
 
-// validateRiskReward validates the risk/reward ratio of a decision
-// For decisions with absolute SL/TP prices, we estimate R:R using the midpoint as entry
+// validateRiskReward checks reward/risk from the actual entry when one is known.
+// Decision JSON does not carry the entry, and estimating it as the midpoint of
+// stop and target is identically 1:1 for every pair, so a minimum above 1
+// rejected every order. Unknown entries skip the ratio. Callers that know the
+// fill price use RewardToRisk.
 func validateRiskReward(d *Decision, minRatio float64) error {
-	if minRatio <= 0 {
-		return nil // Validation disabled
-	}
-
-	// Skip if SL/TP not provided (will use percentage-based defaults at execution)
-	if d.StopLoss <= 0 || d.TakeProfit <= 0 {
+	if minRatio <= 0 || d.StopLoss <= 0 || d.TakeProfit <= 0 {
 		return nil
 	}
-
-	// For absolute prices, estimate entry as midpoint and validate R:R
-	// This catches obviously bad R:R ratios (e.g., SL far from TP in wrong direction)
-	if d.Action == ActionOpenLong {
-		// For long: SL should be below TP (already validated in validateOpeningDecision)
-		// Estimate entry as geometric mean of SL and TP for R:R calculation
-		entryEstimate := (d.StopLoss + d.TakeProfit) / 2
-		risk := entryEstimate - d.StopLoss
-		reward := d.TakeProfit - entryEstimate
-
-		if risk <= 0 {
-			return fmt.Errorf("invalid long position: SL (%.2f) should be below estimated entry (%.2f)", d.StopLoss, entryEstimate)
-		}
-
-		ratio := reward / risk
-		if ratio < minRatio {
-			log.Printf("WARNING: Long R:R ratio %.2f:1 below minimum %.2f:1 (SL=%.2f, TP=%.2f, est.entry=%.2f)",
-				ratio, minRatio, d.StopLoss, d.TakeProfit, entryEstimate)
-			return fmt.Errorf("risk-reward ratio %.2f:1 below minimum %.2f:1 for long position", ratio, minRatio)
-		}
-	} else if d.Action == ActionOpenShort {
-		// For short: SL should be above TP (already validated in validateOpeningDecision)
-		// Estimate entry as midpoint
-		entryEstimate := (d.StopLoss + d.TakeProfit) / 2
-		risk := d.StopLoss - entryEstimate
-		reward := entryEstimate - d.TakeProfit
-
-		if risk <= 0 {
-			return fmt.Errorf("invalid short position: SL (%.2f) should be above estimated entry (%.2f)", d.StopLoss, entryEstimate)
-		}
-
-		ratio := reward / risk
-		if ratio < minRatio {
-			log.Printf("WARNING: Short R:R ratio %.2f:1 below minimum %.2f:1 (SL=%.2f, TP=%.2f, est.entry=%.2f)",
-				ratio, minRatio, d.StopLoss, d.TakeProfit, entryEstimate)
-			return fmt.Errorf("risk-reward ratio %.2f:1 below minimum %.2f:1 for short position", ratio, minRatio)
-		}
-	}
-
 	return nil
+}
+
+// RewardToRisk is (reward distance) / (risk distance) from the real entry.
+// ok is false when the stop or target is on the wrong side of the entry.
+func RewardToRisk(action string, entry, stop, take float64) (float64, bool) {
+	if entry <= 0 || stop <= 0 || take <= 0 {
+		return 0, false
+	}
+	var risk, reward float64
+	switch action {
+	case ActionOpenLong:
+		risk = entry - stop
+		reward = take - entry
+	case ActionOpenShort:
+		risk = stop - entry
+		reward = entry - take
+	default:
+		return 0, false
+	}
+	if risk <= 0 || reward <= 0 {
+		return 0, false
+	}
+	return reward / risk, true
 }
 
 // isBTCOrETH checks if symbol is BTC or ETH
