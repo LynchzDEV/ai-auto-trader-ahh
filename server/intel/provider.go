@@ -666,16 +666,3 @@ func FormatForAI(intel *MarketIntel, symbols []string, maxNewsItems int) string 
 
 	return sb.String()
 }
-
-// ClearCache clears all cached data
-func (p *Provider) ClearCache() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	p.fearGreedCache = nil
-	p.newsCache = make(map[string]*newsCacheEntry)
-	p.coinDataCache = make(map[string]*coinCacheEntry)
-	p.lunarCrushCache = nil
-	p.tradingViewCache = nil
-	p.globalCache = nil
-}

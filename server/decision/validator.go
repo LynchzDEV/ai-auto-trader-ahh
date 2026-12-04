@@ -174,20 +174,3 @@ func IsOpeningAction(action string) bool {
 func IsClosingAction(action string) bool {
 	return action == ActionCloseLong || action == ActionCloseShort
 }
-
-// IsPassiveAction checks if action is passive (hold/wait)
-func IsPassiveAction(action string) bool {
-	return action == ActionHold || action == ActionWait
-}
-
-// GetActionDirection returns "long" or "short" for an action
-func GetActionDirection(action string) string {
-	switch action {
-	case ActionOpenLong, ActionCloseLong:
-		return "long"
-	case ActionOpenShort, ActionCloseShort:
-		return "short"
-	default:
-		return ""
-	}
-}

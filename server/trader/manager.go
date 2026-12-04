@@ -177,18 +177,6 @@ func (m *EngineManager) GetPositions(traderID string) []map[string]interface{} {
 	return []map[string]interface{}{}
 }
 
-// GetRunningTraders returns list of running trader IDs
-func (m *EngineManager) GetRunningTraders() []string {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	ids := make([]string, 0, len(m.engines))
-	for id := range m.engines {
-		ids = append(ids, id)
-	}
-	return ids
-}
-
 // GetHub returns the event hub
 func (m *EngineManager) GetHub() *events.Hub {
 	return m.hub

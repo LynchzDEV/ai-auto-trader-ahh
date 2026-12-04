@@ -53,24 +53,6 @@ type Config struct {
 	Language             string     `json:"language"`
 }
 
-// DefaultConfig returns a default backtest configuration
-func DefaultConfig() *Config {
-	return &Config{
-		Symbols:              []string{"BTCUSDT", "ETHUSDT"},
-		Timeframes:           []string{"1h"},
-		DecisionTimeframe:    "1h",
-		DecisionCadenceNBars: 4, // Decision every 4 bars
-		InitialBalance:       10000,
-		FeeBps:               4,    // 0.04%
-		SlippageBps:          5,    // 0.05%
-		FillPolicy:           FillPolicyNextOpen,
-		BTCETHLeverage:       20,
-		AltcoinLeverage:      10,
-		BTCETHPosRatio:       0.3,
-		AltcoinPosRatio:      0.15,
-		Language:             "en-US",
-	}
-}
 
 // Validate validates and normalizes the config
 func (c *Config) Validate() error {

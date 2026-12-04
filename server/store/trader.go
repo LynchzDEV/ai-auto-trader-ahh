@@ -241,19 +241,3 @@ func (s *DecisionStore) ListByTrader(traderID string, limit int) ([]*Decision, e
 
 	return decisions, rows.Err()
 }
-
-func (s *DecisionStore) GetLatest(traderID string) (*Decision, error) {
-	row := db.QueryRow(`
-		SELECT id, trader_id, timestamp, market_data, ai_response, decisions, executed
-		FROM decisions WHERE trader_id = ?
-		ORDER BY timestamp DESC LIMIT 1
-	`, traderID)
-
-	var d Decision
-	err := row.Scan(&d.ID, &d.TraderID, &d.Timestamp, &d.MarketData,
-		&d.AIResponse, &d.Decisions, &d.Executed)
-	if err != nil {
-		return nil, err
-	}
-	return &d, nil
-}

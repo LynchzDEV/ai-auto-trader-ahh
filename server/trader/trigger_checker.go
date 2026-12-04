@@ -479,30 +479,3 @@ func (tc *TriggerChecker) detectBearishPatterns(current, previous exchange.Kline
 	return patterns
 }
 
-// CheckAllPendingSignals checks trigger conditions for all waiting signals in the store
-// Returns a map of symbol -> TriggerResult for signals that are now ready to execute
-func (tc *TriggerChecker) CheckAllPendingSignals(store *SignalStore, getData func(symbol string) (*market.MarketData, error)) map[string]*TriggerResult {
-	readySignals := make(map[string]*TriggerResult)
-
-	waitingSignals := store.GetWaitingSignals()
-	for _, signal := range waitingSignals {
-		// Get current market data for this symbol
-		data, err := getData(signal.Symbol)
-		if err != nil {
-			log.Printf("[TriggerChecker] Error getting data for %s: %v", signal.Symbol, err)
-			continue
-		}
-
-		// Check triggers
-		result := tc.CheckTriggers(signal, data)
-
-		if result.ReadyToExecute {
-			readySignals[signal.Symbol] = result
-			store.UpdateSignalStatus(signal.Symbol, SignalTriggered)
-			log.Printf("[TriggerChecker] %s: All triggers met! Signal ready for execution. %s",
-				signal.Symbol, signal.GetSummary())
-		}
-	}
-
-	return readySignals
-}
