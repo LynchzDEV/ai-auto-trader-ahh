@@ -1,119 +1,221 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fafaf8" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0e0e0f" media="(prefers-color-scheme: dark)">
+<meta name="robots" content="noindex">
 <title>Paper desk</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
 <style>
-:root{color-scheme:dark}
-body{margin:0;background:#0b1020;color:#e5e7eb;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-.wrap{max-width:1200px;margin:0 auto;padding:16px}
-h1{font-size:20px;margin:6px 0 2px}
-.sub{color:#9ca3af;font-size:12px;margin-bottom:14px}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:16px}
-.card{background:#111827;border:1px solid #1f2937;border-radius:10px;padding:10px 12px}
-.card .k{color:#9ca3af;font-size:11px;text-transform:uppercase;letter-spacing:.04em}
-.card .v{font-size:20px;font-weight:600;margin-top:2px}
-.pos{color:#34d399}.neg{color:#f87171}.muted{color:#9ca3af}
-section{background:#111827;border:1px solid #1f2937;border-radius:10px;padding:12px;margin-bottom:16px;overflow-x:auto}
-section h2{font-size:15px;margin:0 0 8px}
-table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
-th,td{padding:6px 8px;border-bottom:1px solid #1f2937;text-align:right;white-space:nowrap}
-th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td:nth-child(3){text-align:left}
-th{color:#9ca3af;font-weight:500}
-.pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:600}
-.long{background:#064e3b;color:#6ee7b7}.short{background:#7f1d1d;color:#fca5a5}
-#err{color:#fca5a5;margin:8px 0}
-svg{width:100%;height:120px;display:block}
-.ver{background:#172554;border:1px solid #1e40af;border-radius:10px;padding:8px 12px;margin:6px 0 8px;font-size:13px}
-details{margin:6px 0}summary{cursor:pointer;color:#93c5fd}
-
-.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
-.bar{background:#1f2937;border-radius:6px;height:8px;width:110px;display:inline-block;vertical-align:middle;overflow:hidden;margin-right:6px}
-.bar>i{display:block;height:100%}
-.nav{margin:2px 0 10px;font-size:13px}.nav a{color:#93c5fd;margin-right:14px}
-th.l,td.l{text-align:left!important}
-h3{font-size:14px;margin:12px 0 6px}
-.legend span{margin-right:14px;font-size:12px}
+:root{color-scheme:light dark;--bg:#fafaf8;--fg:#18181b;--mut:#71717a;--line:#e7e7e3;--soft:#f1f1ed;--acc:#2b4acb;--pos:#15803d;--neg:#c2362d}
+@media(prefers-color-scheme:dark){:root{--bg:#0e0e0f;--fg:#ececea;--mut:#8b8b92;--line:#252527;--soft:#17171a;--acc:#8fa8ff;--pos:#4ade80;--neg:#f87171}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit}
+.wrap{max-width:800px;margin:0 auto;padding:22px 18px 64px;padding-left:max(18px,env(safe-area-inset-left));padding-right:max(18px,env(safe-area-inset-right))}
+header{padding-bottom:14px;border-bottom:1px solid var(--line)}
+.brand{font-weight:600;letter-spacing:-.01em;margin-bottom:10px}
+nav{display:flex;gap:20px;overflow-x:auto;white-space:nowrap;scrollbar-width:none;margin:0 -18px;padding:0 18px}
+nav::-webkit-scrollbar{display:none}
+nav a{color:var(--mut);padding:3px 0;border-bottom:1.5px solid transparent;font-size:14px}
+nav a:hover{color:var(--fg)}
+nav a.on{color:var(--fg);border-bottom-color:var(--acc)}
+.mut{color:var(--mut)}
+.pos{color:var(--pos)}.neg{color:var(--neg)}
+.sm{font-size:13px}
+h2{font-size:12px;font-weight:500;letter-spacing:.07em;text-transform:uppercase;color:var(--mut);margin:44px 0 6px}
+.hero{padding:30px 0 4px}
+.lbl{color:var(--mut);font-size:13px}
+.big{font-size:44px;line-height:1.1;font-weight:600;letter-spacing:-.025em;margin:4px 0 2px}
+.sub{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:14px}
+.title{font-size:20px;font-weight:600;letter-spacing:-.01em;margin:26px 0 0;display:flex;align-items:center;gap:9px}
+.bar{height:3px;background:var(--line);border-radius:2px;overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--acc);border-radius:2px}
+.hero .bar{margin:16px 0 6px}
+.cap{display:flex;justify-content:space-between;font-size:12px;color:var(--mut)}
+.dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--acc)}
+.dot.off{background:transparent;box-shadow:inset 0 0 0 1.5px var(--mut)}
+.tag{font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:4px;padding:0 5px;font-weight:400;white-space:nowrap}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px 14px;margin:0}
+.grid.d4{grid-template-columns:repeat(2,1fr)}
+.grid>div{min-width:0}
+.grid dt{font-size:11.5px;color:var(--mut)}
+.grid dd{margin:0;font-size:15px}
+.hero .grid{margin-top:22px}
+.desk{display:block;padding:18px 0;border-bottom:1px solid var(--line)}
+.desk:hover .name{color:var(--acc)}
+.l1,.l2{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.name{display:flex;align-items:center;gap:9px;font-weight:600;min-width:0}
+.name span.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.eq{font-size:20px;font-weight:600;letter-spacing:-.01em}
+.l2{font-size:13px;color:var(--mut);margin-top:1px}
+.l2 .s{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:17px}
+.desk .bar{margin:12px 0 12px}
+.rows{list-style:none;margin:0;padding:0}
+.row{display:grid;grid-template-columns:1fr auto;gap:0 12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.row .a{font-weight:500}
+.row .r{text-align:right;font-weight:500}
+.row .b{grid-column:1/-1;font-size:12.5px;color:var(--mut);margin-top:1px;overflow-wrap:anywhere}
+.empty{color:var(--mut);font-size:14px;padding:14px 0;border-bottom:1px solid var(--line)}
+.btn{display:block;width:100%;background:none;border:0;border-bottom:1px solid var(--line);color:var(--mut);padding:12px 0;font-size:13px;cursor:pointer;text-align:left}
+.btn:hover{color:var(--fg)}
+.chart{position:relative;height:160px;margin-top:10px;touch-action:pan-y}
+.chart svg{width:100%;height:100%;display:block}
+.chart .y{position:absolute;left:0;font-size:11px;color:var(--mut);background:var(--bg);padding-right:4px}
+.chart .cur{position:absolute;top:0;bottom:0;width:1px;background:var(--line);display:none}
+.chart .pt{position:absolute;width:7px;height:7px;border-radius:50%;background:var(--acc);transform:translate(-50%,-50%);display:none}
+.axis{display:flex;justify-content:space-between;font-size:11.5px;color:var(--mut);margin-top:6px;min-height:18px}
+.kv{display:grid;grid-template-columns:96px 1fr;gap:8px 12px;margin:0;font-size:14px}
+.kv dt{color:var(--mut)}.kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+details{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;padding:12px 0;font-size:14px;list-style:none;display:flex;justify-content:space-between;gap:12px}
+summary::-webkit-details-marker{display:none}
+summary .mut{white-space:nowrap}
+.vsec{margin-top:36px}
+.vsec .title{margin-top:0}
+.foot{margin-top:48px;font-size:12px;color:var(--mut)}
+.err{color:var(--mut);font-size:13px;margin-top:14px}
+@media(min-width:640px){
+nav{flex-wrap:wrap;overflow:visible;margin:0;padding:0;gap:6px 20px}
+.wrap{padding-top:36px}
+.grid.d6{grid-template-columns:repeat(6,1fr)}
+.grid.d4{grid-template-columns:repeat(4,1fr)}
+.big{font-size:52px}
+.kv{grid-template-columns:120px 1fr}
+}
 </style></head>
 <body>
 <div class="wrap">
-<h1 id="title">Paper desk</h1>
-<div class="nav" id="nav"><a href="/grokdesk/all">All desks</a><a href="/grokdesk/versions">Versions</a></div>
-<div class="ver" id="ver"></div>
-<div class="sub" id="sub">Loading…</div>
-<div id="err"></div>
-<div class="cards" id="cards"></div>
-<section><h2>Equity</h2><svg id="curve" viewBox="0 0 1000 120" preserveAspectRatio="none"></svg></section>
-<section><h2>Open positions <span class="muted" id="npos"></span></h2><table id="pos"></table></section>
-<section><h2>Closed trades (this version) <span class="muted" id="ntr"></span></h2><table id="tr"></table></section>
-<section><h2>Past versions <span class="muted" id="nvers"></span></h2><div class="muted" style="font-size:12px;margin-bottom:6px">Each reset to 1000 USDT or redeploy starts a new numbered version. Archived ledgers stay here. Click a version to see its trades. All desks are also on the <a href="/grokdesk/versions" style="color:#93c5fd">Versions</a> page.</div><table id="vers"></table><div id="vtrades"></div></section>
+<header><div class="brand">Paper desks</div><nav id="nav"><a href="/grokdesk/all">Overview</a><a href="/grokdesk/versions">Versions</a></nav></header>
+<main id="app"><div class="err">Loading...</div></main>
+<div class="err" id="err"></div>
+<div class="foot" id="foot"></div>
+</div>
 <script>
 (function(){
-var POLL=5000;
-var ID=(location.pathname.replace(/\/+$/,'').match(/\/grokdesk(?:\/([A-Za-z0-9_-]+))?$/)||[])[1]||'main';
-function $(id){return document.getElementById(id)}
-function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
-function num(v,d){return (typeof v==='number'&&isFinite(v))?v.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d}):'–'}
-function px(v){if(typeof v!=='number')return '–';var a=Math.abs(v);return num(v,a>=100?2:a>=1?4:a>=0.01?5:8)}
-function sgn(v,d,suf){if(typeof v!=='number')return '<span class="muted">–</span>';var c=v>0?'pos':v<0?'neg':'muted';return '<span class="'+c+'">'+(v>0?'+':'')+num(v,d)+(suf||'')+'</span>'}
-function age(ms){var m=Math.max(0,(Date.now()-ms)/60000);if(m<60)return Math.round(m)+'m';var h=m/60;if(h<48)return h.toFixed(1)+'h';return (h/24).toFixed(1)+'d'}
-function bkk(ms){try{return new Date(ms).toLocaleString('en-GB',{timeZone:'Asia/Bangkok',month:'short',day:'2-digit',hour:'2-digit',minute:'2-digit'})}catch(e){return new Date(ms).toISOString()}}
-function side(s){s=String(s||'').toLowerCase();return '<span class="pill '+(s==='long'?'long':'short')+'">'+esc(s.toUpperCase())+'</span>'}
-function why(r){var m={trailing_stop:['trailing stop (locked profit)','#22c55e'],stop_loss:['stop loss','#ef4444'],take_profit:['take profit','#22c55e'],rule_max_hold:['max hold time','#94a3b8'],redeploy_close:['closed by redeploy','#f59e0b'],liquidation:['liquidation','#ef4444']};var v=m[r]||[r,'#94a3b8'];return '<span style="color:'+v[1]+'">'+esc(v[0])+'</span>'}
-function leg(r){var m=/\/(\w+):/.exec(r||'');return m?m[1]:''}
-
-function shortLabel(x){return String((x&&x.label)||(x&&x.id)||'').replace(/\s*\(.*\)\s*$/,'')}
-function navHtml(L){var h='<a href="/grokdesk/all">All desks</a><a href="/grokdesk/versions">Versions</a>';(L||[]).forEach(function(x){h+='<a href="/grokdesk/'+esc(x.id)+'">'+esc(shortLabel(x))+'</a>'});return h}
-
-function card(k,v){return '<div class="card"><div class="k">'+k+'</div><div class="v">'+v+'</div></div>'}
-function render(d){
-  if(d.error){$('err').textContent=d.error;return}
-  var a=d.account||{},st=d.status||{},V=d.version||{};
-  document.title=(d.label||ID)+' (paper)';
-  $('title').innerHTML=esc(d.label||ID)+' <span class="muted" style="font-size:13px">'+esc(d.strategy||'')+(d.legs&&d.legs.length?' · legs: '+esc(d.legs.join(', ')): '')+' · paper only · read-only</span>';
-  var pushed=d.pushed_at?Date.parse(d.pushed_at):0;
-  $('sub').innerHTML='Desk generated '+esc(d.generated_at||'?')+' UTC · pushed '+(pushed?Math.round((Date.now()-pushed)/1000)+'s ago':'?')+' · last cycle '+esc(st.last_cycle||'?')+' · cycles '+esc(st.cycles)+' · page refreshes every 5s'+(st.killed||a.killed?' · <b class="neg">KILLED</b>':'')+(st.halted||a.halted?' · <b class="neg">halted</b>':'')+(st.desk_stale?' · <b class="neg">desk stale</b>':'');
-  $('cards').innerHTML=card('Equity (USDT)',num(a.equity,2))+card('Net PnL',sgn(V.net_pnl!=null?V.net_pnl:a.net_pnl,2)+' <span style="font-size:13px">'+sgn(V.net_pnl_pct!=null?V.net_pnl_pct:a.net_pnl_pct,2,'%')+'</span>')+card('Realized',sgn(a.realized_pnl,2))+card('Unrealized',sgn(a.unrealized_pnl,2))+card('Today',sgn(a.day_pnl,2))+card('Fees / funding',num(a.fees_paid,2)+' / '+num(a.funding_paid,2))+card('Open / closed',esc(a.open_positions)+' / '+esc(V.trades!=null?V.trades:a.closed_trades))+card('Win rate',(V.trades||a.closed_trades)?num(V.win_rate_pct!=null?V.win_rate_pct:a.win_rate_pct,0)+'%':'–')+card('Drawdown',num(V.max_drawdown_pct!=null?V.max_drawdown_pct:a.drawdown_pct,2)+'%');
-  var P=(d.positions||[]).slice().sort(function(x,y){return y.open_time-x.open_time});
-  $('npos').textContent='('+P.length+')';
-  var h='<tr><th>Symbol</th><th>Side</th><th>Leg</th><th>Entry</th><th>Mark</th><th>Stop</th><th>Target</th><th>Notional</th><th>uPnL</th><th>uPnL %</th><th>Age</th></tr>';
-  P.forEach(function(p){h+='<tr><td>'+esc(p.symbol)+'</td><td>'+side(p.side)+'</td><td>'+esc(leg(p.reason))+'</td><td>'+px(p.entry)+'</td><td>'+px(p.mark)+'</td><td>'+px(p.stop)+'</td><td>'+px(p.take)+'</td><td>'+num(p.notional,2)+'</td><td>'+sgn(p.unrealized_pnl,3)+'</td><td>'+sgn(p.pnl_price_pct,2,'%')+'</td><td>'+age(p.open_time)+'</td></tr>'});
-  if(!P.length)h+='<tr><td colspan="11" class="muted" style="text-align:left">No open positions.</td></tr>';
-  $('pos').innerHTML=h;
-  var T=(d.trades||[]).slice().sort(function(x,y){return y.close_time-x.close_time});
-  $('ntr').textContent='(all '+T.length+' in this version'+(d.closed_trades_version!=null && d.closed_trades_version>T.length?' · showing latest of '+d.closed_trades_version:'')+')';
-  $('ver').innerHTML=V&&V.n?('<b>Version '+esc(V.n)+'</b> · '+esc(V.name)+' · started '+bkk(V.started_ms)+' Bangkok · start '+num(V.start_equity,2)+' USDT → now '+num(V.equity,2)+' ('+sgn(V.net_pnl,2)+', '+sgn(V.net_pnl_pct,2,'%')+')'+(V.start_equity?' · goal +100% = '+num(2*V.start_equity,0)+' USDT':'')+(V.note?'<div class="muted" style="font-size:12px">'+esc(V.note)+'</div>':'')):'<span class="muted">no version info</span>';
-  var VS=d.versions||[],key=JSON.stringify(VS.map(function(v){return [v.n,v.trades,v.end_equity]}));
-  if(key!==window.__vk){window.__vk=key;
-    $('nvers').textContent='('+VS.length+')';
-    var vh='<tr><th>Version</th><th>Name</th><th>Config</th><th>Started (Bangkok)</th><th>Ended</th><th>Start eq.</th><th>End eq.</th><th>Net PnL</th><th>Trades</th><th>Win rate</th><th>Max DD</th></tr>';
-    VS.forEach(function(v){vh+='<tr><td>v'+esc(v.n)+'</td><td>'+esc(v.name)+'</td><td>'+esc(v.config_name)+'</td><td>'+bkk(v.started_ms)+'</td><td>'+(v.ended_ms?bkk(v.ended_ms):'–')+'</td><td>'+num(v.start_equity,2)+'</td><td>'+num(v.end_equity,2)+'</td><td>'+sgn(v.net_pnl,2)+'</td><td>'+esc(v.trades)+'</td><td>'+(v.win_rate_pct==null?'–':num(v.win_rate_pct,1)+'%')+'</td><td>'+(v.max_drawdown_pct==null?'–':num(v.max_drawdown_pct,2)+'%')+'</td></tr>'});
-    if(!VS.length)vh+='<tr><td colspan="11" class="muted" style="text-align:left">No past versions.</td></tr>';
-    $('vers').innerHTML=vh;
-    var dh='';
-    VS.forEach(function(v){var L=(v.trade_list||[]).slice().sort(function(x,y){return y.close_time-x.close_time});
-      dh+='<details><summary>v'+esc(v.n)+' · '+esc(v.name)+' · '+L.length+' trades'+(v.note?' · '+esc(v.note):'')+'</summary><table><tr><th>Closed (Bangkok)</th><th>Symbol</th><th>Side</th><th>Entry</th><th>Exit</th><th>Net PnL</th><th>Fees</th><th>Held</th><th>Exit reason</th></tr>';
-      L.forEach(function(t){dh+='<tr><td>'+bkk(t.close_time)+'</td><td>'+esc(t.symbol)+'</td><td>'+side(t.side)+'</td><td>'+px(t.entry)+'</td><td>'+px(t.exit)+'</td><td>'+sgn(t.net_pnl,3)+'</td><td>'+num(t.fees,3)+'</td><td>'+Math.round((t.close_time-t.open_time)/60000)+'m</td><td>'+why(t.reason)+'</td></tr>'});
-      if(!L.length)dh+='<tr><td colspan="9" class="muted" style="text-align:left">No trades in this version.</td></tr>';
-      dh+='</table></details>'});
-    $('vtrades').innerHTML=dh;}
-  h='<tr><th>Closed (Bangkok)</th><th>Symbol</th><th>Side</th><th>Entry</th><th>Exit</th><th>Net PnL</th><th>Fees</th><th>Held</th><th>Exit reason</th></tr>';
-  T.forEach(function(t){h+='<tr><td>'+bkk(t.close_time)+'</td><td>'+esc(t.symbol)+'</td><td>'+side(t.side)+'</td><td>'+px(t.entry)+'</td><td>'+px(t.exit)+'</td><td>'+sgn(t.net_pnl,3)+'</td><td>'+num(t.fees,3)+'</td><td>'+Math.round((t.close_time-t.open_time)/60000)+'m</td><td>'+why(t.reason)+'</td></tr>'});
-  if(!T.length)h+='<tr><td colspan="9" class="muted" style="text-align:left">No closed trades in this version yet.</td></tr>';
-  $('tr').innerHTML=h;
-  var C=(d.equity_curve||[]).filter(function(p){return typeof p.equity==='number'&&p.t});
-  if(a&&typeof a.equity==='number')C=C.concat([{t:Date.now(),equity:a.equity}]);
-  if(V.started_ms&&V.start_equity)C=[{t:V.started_ms,equity:V.start_equity}].concat(C);
-  if(C.length>1){var lo=Infinity,hi=-Infinity;C.forEach(function(p){lo=Math.min(lo,p.equity);hi=Math.max(hi,p.equity)});if(hi-lo<1){hi+=0.5;lo-=0.5}
-    var t0=C[0].t,t1=C[C.length-1].t||t0+1,col=(C[C.length-1].equity>=C[0].equity?'#34d399':'#f87171'),pts=C.map(function(p){return ((p.t-t0)/Math.max(1,t1-t0)*1000).toFixed(1)+','+(115-(p.equity-lo)/(hi-lo)*110).toFixed(1)}).join(' ');
-    $('curve').innerHTML='<polyline fill="none" stroke="'+col+'" stroke-width="2" vector-effect="non-scaling-stroke" points="'+pts+'"/><text x="4" y="12" fill="#9ca3af" font-size="11">'+num(hi,2)+'</text><text x="4" y="116" fill="#9ca3af" font-size="11">'+num(lo,2)+'</text>';}
-}
-function tick(){
-  if(document.hidden){setTimeout(tick,POLL);return}
-  Promise.all([
-    fetch('/api/grokdesk/desk/'+encodeURIComponent(ID),{cache:'no-store'}).then(function(r){if(!r.ok)return r.text().then(function(t){throw new Error('HTTP '+r.status+' '+t.slice(0,120))});return r.json()}),
-    fetch('/api/grokdesk/desks',{cache:'no-store'}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})
-  ]).then(function(res){var d=res[0],all=res[1];$('err').textContent='';if(all&&all.desks)$('nav').innerHTML=navHtml(all.desks);render(d)}).catch(function(e){$('err').textContent='Could not load desk: '+e.message})
-  .then(function(){setTimeout(tick,POLL)});
-}
-tick();
+'use strict';
+var G=window.GD={},POLL=30000,last=null,onData=null,pushedAt=0;
+G.$=function(id){return document.getElementById(id)};
+G.esc=function(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
+G.isn=function(x){return typeof x==='number'&&isFinite(x)};
+G.nf=function(x,d){if(!G.isn(x))return '-';return x.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d})};
+G.sg=function(x,d,suf){if(!G.isn(x))return '<span class="mut">-</span>';var r=Number(x.toFixed(d)),c=r>0?'pos':r<0?'neg':'mut';return '<span class="'+c+'">'+(r>0?'+':'')+G.nf(r,d)+(suf||'')+'</span>'};
+G.px=function(x){if(!G.isn(x))return '-';var a=Math.abs(x);if(a>=1000)return G.nf(x,2);if(a>=1)return G.nf(x,4);if(a===0)return '0';return Number(x.toPrecision(4)).toLocaleString('en-US',{maximumFractionDigits:10})};
+G.ago=function(ms){if(!G.isn(ms))return '-';var s=Math.max(0,Math.round(ms/1000));if(s<90)return s+'s';var m=Math.round(s/60);if(m<90)return m+'m';var h=Math.round(m/60);if(h<48)return h+'h';return Math.round(h/24)+'d'};
+G.dur=function(mins){if(!G.isn(mins))return '-';if(mins<90)return Math.round(mins)+'m';if(mins<2880)return (mins/60).toFixed(1)+'h';return (mins/1440).toFixed(1)+'d'};
+G.when=function(ms){if(!G.isn(ms)||!ms)return '-';return new Date(ms).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',hour12:false})};
+G.start=function(d){var s=d.version&&d.version.start_equity,a=d.account||{};return G.isn(a.initial_equity)&&a.initial_equity>0?a.initial_equity:(G.isn(s)&&s>0?s:1000)};
+G.pct=function(d){var a=d.account||{},s=G.start(d);return G.isn(a.equity)?100*(a.equity/s-1):null};
+G.maxdd=function(d){var v=d.version||{},a=d.account||{},x=[v.max_drawdown_pct,a.drawdown_pct].filter(G.isn);return x.length?Math.max.apply(null,x):null};
+G.short=function(d){return String((d&&(d.label||d.id))||'').replace(/\s*\(.*\)\s*$/,'')};
+G.bar=function(p){var w=G.isn(p)?Math.max(0,Math.min(100,p)):0;return '<div class="bar"><i style="width:'+w.toFixed(1)+'%"></i></div>'};
+G.state=function(d,D){
+  if(d.error)return{live:false,txt:'no data'};
+  var now=Date.now(),push=Date.parse(D.pushed_at||'')||0,gen=Date.parse(d.generated_at||'')||push,st=d.status||{},age=now-Math.max(push,gen)/1,
+      cm=G.isn(st.cycle_minutes)?st.cycle_minutes:15,cyc=G.isn(st.last_cycle_age_sec)?st.last_cycle_age_sec*1000+(now-gen):0,
+      killed=st.killed||(d.account||{}).killed,halted=st.halted;
+  var why=killed?'killed':halted?'halted':st.desk_stale?'desk stale':age>15*60e3?'no recent push':cyc>Math.max(3*cm,15)*60e3?'no recent cycle':'';
+  return{live:!why,txt:why||'live',age:age,cyc:cyc,flag:killed?'killed':halted?'halted':''};
+};
+G.dot=function(s){return '<span class="dot'+(s.live?'':' off')+'" title="'+G.esc(s.live?'live, updated '+G.ago(s.age)+' ago':s.txt)+'"></span>'};
+G.mount=function(html){var app=G.$('app'),open={};Array.prototype.forEach.call(app.querySelectorAll('details[open]'),function(e){open[e.getAttribute('data-k')]=1});
+  app.innerHTML=html;Array.prototype.forEach.call(app.querySelectorAll('details'),function(e){if(open[e.getAttribute('data-k')])e.open=true})};
+G.nav=function(D,ID){
+  var p=location.pathname.replace(/\/+$/,''),h='<a href="/grokdesk/all"'+(p==='/grokdesk/all'?' class="on"':'')+'>Overview</a>';
+  ((D&&D.desks)||[]).forEach(function(d){h+='<a href="/grokdesk/'+encodeURIComponent(d.id)+'"'+(ID===d.id?' class="on"':'')+'>'+G.esc(G.short(d))+'</a>'});
+  h+='<a href="/grokdesk/versions"'+(p==='/grokdesk/versions'?' class="on"':'')+'>Versions</a>';
+  G.$('nav').innerHTML=h;var on=G.$('nav').querySelector('.on');if(on&&on.scrollIntoView&&!G._sc){G._sc=1;try{on.scrollIntoView({inline:'center',block:'nearest'})}catch(e){}}
+};
+G.foot=function(){var f=G.$('foot');if(!f)return;f.textContent='Paper trading only, read-only. '+(pushedAt?'Snapshot '+G.ago(Date.now()-pushedAt)+' old. ':'')+'Refreshes every 30s.'};
+G.run=function(render,ID){
+  onData=render;
+  function load(){
+    if(document.hidden)return;
+    fetch('/api/grokdesk/desks',{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(D){
+      last=D;pushedAt=Date.parse(D.pushed_at||'')||0;G.$('err').textContent='';G.nav(D,ID);onData(D);G.foot();
+    }).catch(function(e){G.$('err').textContent='Could not load the snapshot ('+e.message+'). Showing the last data, if any.'});
+  }
+  load();setInterval(load,POLL);setInterval(G.foot,10000);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)load()});
+  G.reload=function(){if(last)onData(last)};
+};
+G.trade=function(t){var held=G.isn(t.close_time)&&G.isn(t.open_time)?(t.close_time-t.open_time)/60000:null;
+  return '<li class="row"><span class="a">'+G.esc(t.symbol)+' <span class="mut sm">'+G.esc(t.side)+'</span></span><span class="r">'+G.sg(t.net_pnl,2)+'</span>'
+  +'<span class="b">'+G.px(t.entry)+' to '+G.px(t.exit)+' &middot; '+G.esc(String(t.reason||'').replace(/_/g,' '))+' &middot; held '+G.dur(held)+' &middot; '+G.when(t.close_time)+'</span></li>'};
 })();
-</script></div></body></html>
+</script>
+<script>
+(function(){
+var G=GD,m=location.pathname.replace(/\/+$/,'').match(/\/grokdesk(?:\/([A-Za-z0-9_-]+))?$/),ID=(m&&m[1])||'main',SHOW=15,all=false,curve=null;
+function curvePts(d,D){
+  var V=d.version||{},a=d.account||{},C=(d.equity_curve||[]).filter(function(p){return G.isn(p.equity)&&G.isn(p.t)}),gen=Date.parse(d.generated_at||D.pushed_at||'')||Date.now();
+  if(V.started_ms&&G.isn(V.start_equity)&&(!C.length||C[0].t>V.started_ms))C=[{t:V.started_ms,equity:V.start_equity}].concat(C);
+  if(G.isn(a.equity)&&(!C.length||C[C.length-1].t<gen))C=C.concat([{t:gen,equity:a.equity}]);
+  return C;
+}
+function chart(C,base){
+  if(C.length<2)return '<div class="empty">Not enough history for a curve yet.</div>';
+  var lo=base,hi=base;C.forEach(function(p){lo=Math.min(lo,p.equity);hi=Math.max(hi,p.equity)});
+  var pad=Math.max((hi-lo)*0.08,base*0.002);lo-=pad;hi+=pad;
+  var t0=C[0].t,t1=C[C.length-1].t,W=600,H=160,X=function(t){return (t-t0)/Math.max(1,t1-t0)*W},Y=function(v){return H-(v-lo)/(hi-lo)*H};
+  var pts=C.map(function(p){return X(p.t).toFixed(1)+','+Y(p.equity).toFixed(1)}).join(' ');
+  var yb=Y(base).toFixed(1);
+  return '<div class="chart" id="chart"><svg viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" aria-label="Equity curve">'
+   +'<line x1="0" x2="'+W+'" y1="'+yb+'" y2="'+yb+'" stroke="var(--line)" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>'
+   +'<polyline fill="none" stroke="var(--acc)" stroke-width="1.6" stroke-linejoin="round" vector-effect="non-scaling-stroke" points="'+pts+'"/></svg>'
+   +'<span class="y" style="top:0">'+G.nf(hi,0)+'</span><span class="y" style="bottom:0">'+G.nf(lo,0)+'</span><span class="cur" id="cur"></span><span class="pt" id="pt"></span></div>'
+   +'<div class="axis"><span id="ax1">'+G.when(t0)+'</span><span id="ax2">'+G.when(t1)+'</span></div>';
+}
+function hook(C,base){
+  var el=G.$('chart');if(!el)return;
+  var lo=base,hi=base;C.forEach(function(p){lo=Math.min(lo,p.equity);hi=Math.max(hi,p.equity)});var pad=Math.max((hi-lo)*0.08,base*0.002);lo-=pad;hi+=pad;
+  var t0=C[0].t,t1=C[C.length-1].t,a1=G.$('ax1').textContent,a2=G.$('ax2').textContent;
+  function mv(e){
+    var r=el.getBoundingClientRect(),f=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),t=t0+f*(t1-t0),b=0;
+    for(var i=0;i<C.length;i++){if(Math.abs(C[i].t-t)<Math.abs(C[b].t-t))b=i}
+    var p=C[b],x=(p.t-t0)/Math.max(1,t1-t0)*r.width,y=(1-(p.equity-lo)/(hi-lo))*r.height;
+    G.$('cur').style.cssText='display:block;left:'+x+'px';G.$('pt').style.cssText='display:block;left:'+x+'px;top:'+y+'px';
+    G.$('ax1').innerHTML=G.when(p.t);G.$('ax2').innerHTML=G.nf(p.equity,2)+' ('+G.sg(100*(p.equity/base-1),2,'%')+')';
+  }
+  function out(){G.$('cur').style.display='none';G.$('pt').style.display='none';G.$('ax1').textContent=a1;G.$('ax2').textContent=a2}
+  el.addEventListener('pointermove',mv);el.addEventListener('pointerdown',mv);el.addEventListener('pointerleave',out);el.addEventListener('pointerup',function(e){if(e.pointerType==='touch')setTimeout(out,1800)});
+}
+function pos(p){
+  var held=G.isn(p.held_mins)?p.held_mins:(G.isn(p.open_time)?(Date.now()-p.open_time)/60000:null);
+  return '<li class="row"><span class="a">'+G.esc(p.symbol)+' <span class="mut sm">'+G.esc(p.side)+(G.isn(p.leverage)?' '+p.leverage+'x':'')+'</span></span><span class="r">'+G.sg(p.unrealized_pnl,2)+' <span class="sm">'+G.sg(p.roe_pct,1,'%')+'</span></span>'
+   +'<span class="b">'+G.px(p.entry)+' to '+G.px(p.mark)+' &middot; stop '+G.px(p.stop)+' &middot; target '+G.px(p.take)+' &middot; notional '+G.nf(p.notional,0)+' &middot; held '+G.dur(held)+'</span>'
+   +(p.reason?'<span class="b">'+G.esc(String(p.reason).length>90?String(p.reason).slice(0,88)+'...':p.reason)+'</span>':'')+'</li>';
+}
+function render(D){
+  var d=(D.desks||[]).filter(function(x){return x.id===ID})[0];
+  if(!d){G.mount('<div class="title">Desk not found</div><div class="err">There is no desk called '+G.esc(ID)+' in the latest snapshot. <a href="/grokdesk/all" style="text-decoration:underline">Back to overview</a>.</div>');document.title='Desk not found';return}
+  document.title=G.short(d)+' - Paper desks';
+  if(d.error||!d.account){G.mount('<div class="title"><span class="dot off"></span>'+G.esc(G.short(d))+'</div><div class="err">No data for this desk ('+G.esc(d.error||'empty')+').</div>');return}
+  var a=d.account,V=d.version||{},st=d.status||{},s=G.state(d,D),pc=G.pct(d),s0=G.start(d),dd=G.maxdd(d),P=(d.positions||[]).slice().sort(function(x,y){return (y.open_time||0)-(x.open_time||0)}),
+      T=(d.trades||[]).slice().sort(function(x,y){return (y.close_time||0)-(x.close_time||0)}),shown=all?T:T.slice(0,SHOW),legs=d.legs||[],nTr=G.isn(d.closed_trades_version)?d.closed_trades_version:T.length;
+  var C=curvePts(d,D),h='<div class="title">'+G.dot(s)+'<span>'+G.esc(G.short(d))+'</span>'+(s.flag?'<span class="tag">'+s.flag+'</span>':'')+'</div>'
+   +'<div class="sm mut" style="padding-left:17px">'+G.esc(d.strategy||'')+(s.live?'':' &middot; '+G.esc(s.txt))+'</div>'
+   +'<section class="hero" style="padding-top:20px"><div class="big">'+G.nf(a.equity,2)+'</div><div class="sub">'+G.sg((a.equity||0)-s0,2)+' '+G.sg(pc,2,'%')+' <span class="mut">vs '+G.nf(s0,0)+' start</span></div>'+G.bar(pc)
+   +'<div class="cap"><span>'+G.nf(Math.max(0,pc||0),1)+'% of the way to +100%</span><span>goal '+G.nf(2*s0,0)+'</span></div>'
+   +'<dl class="grid d4"><div><dt>Realized</dt><dd>'+G.sg(a.realized_pnl,2)+'</dd></div><div><dt>Unrealized</dt><dd>'+G.sg(a.unrealized_pnl,2)+'</dd></div><div><dt>Today</dt><dd>'+G.sg(a.day_pnl,2)+'</dd></div><div><dt>Fees paid</dt><dd>'+G.nf(a.fees_paid,2)+'</dd></div>'
+   +'<div><dt>Open</dt><dd>'+G.nf(a.open_positions,0)+'</dd></div><div><dt>Closed</dt><dd>'+G.nf(a.closed_trades,0)+'</dd></div><div><dt>Win rate</dt><dd>'+(a.closed_trades?G.nf(G.isn(V.win_rate_pct)?V.win_rate_pct:a.win_rate_pct,0)+'%':'-')+'</dd></div><div><dt>Max drawdown</dt><dd>'+G.nf(dd,1)+'%</dd></div></dl></section>'
+   +'<h2>Equity</h2>'+chart(C,s0)
+   +'<h2>Open positions &middot; '+P.length+'</h2>'+(P.length?'<ul class="rows">'+P.map(pos).join('')+'</ul>':'<div class="empty">No open positions.</div>')
+   +'<h2>Recent closed trades &middot; '+nTr+'</h2>'+(shown.length?'<ul class="rows">'+shown.map(G.trade).join('')+'</ul>':'<div class="empty">No closed trades in this version yet.</div>')
+   +(T.length>SHOW?'<button class="btn" data-act="more">'+(all?'Show fewer':'Show all '+T.length)+'</button>':'');
+  var cm=G.isn(st.cycle_minutes)?'every '+st.cycle_minutes+' min':'-',lc=Date.parse(st.last_cycle||'');
+  h+='<h2>Config</h2><dl class="kv"><dt>Desk</dt><dd>'+G.esc(d.label||d.id)+'</dd><dt>Strategy</dt><dd>'+G.esc(d.strategy||'-')+'</dd>'+(legs.length?'<dt>Legs</dt><dd>'+legs.map(G.esc).join('<br>')+'</dd>':'')
+   +'<dt>Version</dt><dd>'+(V.n?'v'+G.esc(V.n)+' &middot; since '+G.when(V.started_ms)+(V.note?'<div class="mut sm">'+G.esc(V.note)+'</div>':''):'-')+'</dd>'
+   +'<dt>Cycle</dt><dd>'+cm+(lc?' &middot; last '+G.ago(Date.now()-lc)+' ago':'')+'</dd>'
+   +(G.isn(a.ledger_equity)&&Math.abs(a.ledger_equity-a.equity)>0.005?'<dt>Ledger</dt><dd>'+G.nf(a.ledger_equity,2)+' at the last cycle (status.sh). Figures above use live marks.</dd>':'')
+   +'<dt>Snapshot</dt><dd>'+(s.age!=null?G.ago(s.age)+' old':'-')+' &middot; '+G.esc(s.txt)+'</dd></dl>'
+   +'<div class="sm" style="margin-top:22px"><a class="mut" href="/grokdesk/versions#'+encodeURIComponent(d.id)+'" style="text-decoration:underline">Past versions</a></div>';
+  G.mount(h);hook(C,s0);
+}
+G.$('app').addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-act="more"]');if(b){all=!all;G.reload()}});
+G.run(render,ID);
+})();
+</script>
+</body></html>
