@@ -1,17 +1,34 @@
-# AI desk (desk 3) — decider is Grok Bot via files. PAPER ONLY, 1,000 USDT, no keys, no live path.
+# Grok desk — file bridge, paper only
 
-Code:      /home/box/ahh/server/grokdesk/ + cmd/grokdesk (new files only; binary bin/grokdesk). Not pushed.
-Config:    desk.json (desk) + palm-strategy.json (Palm's export, read by the desk)
-Ledger:    state/paper-grok.db   State: state/state.json   Kill file: state/KILL
-Logs:      logs/desk.log  logs/keep_alive.log  logs/trades.jsonl  results/log.jsonl
-Bridge:    requests/latest.json (+ requests/<id>.json)  <-  desk every 5 min (bar close + 8s)
-           decisions/latest.json (+ decisions/archive/)  ->  desk polls every 5 s
-           results/latest.json   outcome of each decision
+The decider is an external process. The desk writes requests and reads decisions. It has no exchange keys and no live order path. Equity, fees, and caps come from `desk.json`. A copy of a known-safe profile is `desk.example.json`.
 
-Commands
-  ./keep_alive.sh [start|stop|restart|status]   idempotent supervisor (restart rebuilds the binary)
-  ./brief.sh [--sym X|--rules|--json]           compact brief
-  ./write_decision.py --hold | --dec '...' [--settings '{}'] [--watch A,B] [--wait 60] [--dry]
-  ./status.sh                                   JSON status (equity, realized/unrealized, positions, settings, last results)
-  /home/box/ahh/server/bin/grokdesk status --json --config /home/box/ahh-ops/grok-desk/desk.json
-  /home/box/ahh/server/bin/grokdesk kill|unkill --config ...   (unkill also clears drawdown latch; restart desk after)
+Code: `server/grokdesk/` and `server/cmd/grokdesk`. Binary: `server/bin/grokdesk` (build with `go build -o bin/grokdesk ./cmd/grokdesk` from `server/`).
+
+| Path | Role |
+|------|------|
+| `desk.json` | Desk config. `strategy_file` is `palm-strategy.json`. |
+| `state/paper-grok.db` | Paper ledger. |
+| `state/state.json` | Settings, scanner, pending entries. |
+| `state/KILL` | Refuses new entries while present. |
+| `requests/latest.json` | Desk writes this every `cycle_minutes` plus `cycle_delay_sec` (5 minutes + 8 seconds in the sample). |
+| `decisions/latest.json` | Decider writes this. The desk polls every 5 seconds. |
+| `results/latest.json` | Outcome of each decision. |
+| `logs/desk.log`, `logs/keep_alive.log` | Keep-alive script output. |
+
+```bash
+./keep_alive.sh [start|stop|restart|status]
+./brief.sh [--sym SYMBOL|--rules|--json]
+./write_decision.py --hold --dry
+./write_decision.py --dec 'SYM|LONG|conf=80|lev=5|size=10|sl=2|tp=6|reason=text'
+./status.sh
+```
+
+From `server/`, always pass `--config` (the flag's compiled default is a machine path that is not this repo):
+
+```bash
+./bin/grokdesk status --json --config ../ops/grok-desk/desk.json
+./bin/grokdesk kill --config ../ops/grok-desk/desk.json
+./bin/grokdesk unkill --config ../ops/grok-desk/desk.json
+```
+
+`unkill` clears the kill file, the ledger latch, and the drawdown peak. Restart the desk afterward. Full field list and safety rules: [AGENTS.md](../../AGENTS.md).
