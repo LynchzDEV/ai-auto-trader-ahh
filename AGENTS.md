@@ -52,7 +52,7 @@ go build -o bin/ahhsearch ./cmd/ahhsearch
 go build -o bin/inspectbars ./cmd/inspectbars
 ```
 
-`./bin/ahh help` prints `usage: ahh <setup|status|paper|backtest|kill|unkill|serve>`. `grokdesk` with no arguments prints `usage: grokdesk <run|once|status|rules-scan|kill|unkill> --config desk.json` and exits 2.
+`./bin/ahh help` prints `usage: ahh <setup|status|paper|backtest|kill|unkill|serve>`. `grokdesk` with no arguments prints `usage: grokdesk <run|once|status|rules-scan|serve|kill|unkill> --config desk.json` and exits 2.
 
 `go test ./...` from `server/` is the CI test command. It passed on this host after the toolchain download (see Tests).
 
@@ -161,7 +161,7 @@ cd server
 ./bin/grokdesk unkill --config ../ops/grok-desk/desk.json
 ```
 
-`status` is always JSON. `run` loops. `once` runs a single cycle. `rules-scan` opens the desk read-only and prints the current rule signals as JSON. `unkill` prints that the kill file, ledger latch, and drawdown peak were cleared and that a running desk must be restarted.
+`status` is always JSON. `run` loops. `once` runs a single cycle. `rules-scan` opens the desk read-only and prints the current rule signals as JSON. `serve` is a read-only browser UI and JSON API over the desk directory (`ops/grok-desk/ui.sh` builds and starts it; see `ops/grok-desk/README.md`). `unkill` prints that the kill file, ledger latch, and drawdown peak were cleared and that a running desk must be restarted.
 
 ### Files the desk and the decider share
 

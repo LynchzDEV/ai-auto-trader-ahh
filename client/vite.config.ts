@@ -70,6 +70,12 @@ export default defineConfig(({ mode }) => {
         "@": path.resolve(__dirname, "./src"),
       },
     },
+    server: {
+      proxy: {
+        // `grokdesk serve` (read-only paper desk API); override with GROKDESK_API_URL.
+        "/api/grokdesk": env.GROKDESK_API_URL || "http://127.0.0.1:8088",
+      },
+    },
     build: {
       chunkSizeWarningLimit: 1000,
       rollupOptions: {

@@ -210,6 +210,17 @@ The command prints JSON: net PnL, max drawdown, win rate, trade count, Sharpe, a
 
 `ahh serve` is the existing HTTP API. It does not place Binance orders unless `LIVE_TRADING=true`.
 
+### Grok desk live view
+
+`grokdesk serve` is a read-only browser view of the grok paper desk (`server/cmd/grokdesk`). It shows equity curve, PnL, fees and funding, open positions marked to live public prices, closed trades, the latest decision and results (including rejections), settings, and kill/halt state, refreshing every 3 seconds. One command builds and starts it against any desk directory:
+
+```bash
+./ops/grok-desk/ui.sh --config /path/to/grok-desk/desk.json   # or GROKDESK_DIR=/path/to/grok-desk ./ops/grok-desk/ui.sh
+# open http://127.0.0.1:8088/grokdesk
+```
+
+See [ops/grok-desk/README.md](ops/grok-desk/README.md#live-ui-read-only) for flags, the API, and dev mode.
+
 ## Getting Started
 
 Full command list, config fields, and the paper-desk workflow: [AGENTS.md](AGENTS.md).

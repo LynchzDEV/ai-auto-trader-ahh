@@ -7,22 +7,34 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
 
 	"auto-trader-ahh/grokdesk"
 )
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: grokdesk <run|once|status|rules-scan|kill|unkill> --config desk.json")
+		fmt.Fprintln(os.Stderr, "usage: grokdesk <run|once|status|rules-scan|serve|kill|unkill> --config desk.json")
 		os.Exit(2)
 	}
 	cmd := os.Args[1]
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
-	cfgPath := fs.String("config", "/home/box/ahh-ops/grok-desk/desk.json", "desk config")
+	defCfg := os.Getenv("GROKDESK_CONFIG")
+	if defCfg == "" {
+		defCfg = "/home/box/ahh-ops/grok-desk/desk.json"
+	}
+	cfgPath := fs.String("config", defCfg, "desk config (default $GROKDESK_CONFIG)")
 	_ = fs.Bool("json", false, "accepted for compatibility; status is always JSON")
+	addr := fs.String("addr", "127.0.0.1:8088", "serve: listen address (use :8088 to allow other machines on the LAN)")
+	static := fs.String("static", "", "serve: built client directory (client/dist) to host the UI")
+	liveMarks := fs.Bool("live-marks", true, "serve: mark open positions to public Binance mark prices")
+	markEvery := fs.Duration("mark-interval", 5*time.Second, "serve: minimum time between mark price fetches")
 	_ = fs.Parse(os.Args[2:])
 	for _, k := range []string{"LIVE_TRADING", "BINANCE_API_KEY", "BINANCE_SECRET_KEY", "OPENROUTER_API_KEY"} {
 		os.Unsetenv(k)
@@ -71,6 +83,37 @@ func main() {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(sigs)
+	case "serve":
+		opts := grokdesk.ServeOptions{StaticDir: *static, MarkInterval: *markEvery}
+		if *liveMarks {
+			opts.Marks = grokdesk.PublicMarks(cfg)
+		}
+		if opts.StaticDir != "" {
+			if _, err := os.Stat(filepath.Join(opts.StaticDir, "index.html")); err != nil {
+				fatal(fmt.Errorf("--static %s: no index.html (run npm run build in client/)", opts.StaticDir))
+			}
+		}
+		srv := &http.Server{Addr: *addr, Handler: grokdesk.NewViewServer(cfg, opts).Handler(), ReadHeaderTimeout: 10 * time.Second}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		go func() {
+			<-ctx.Done()
+			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = srv.Shutdown(sctx)
+		}()
+		host := *addr
+		if strings.HasPrefix(host, ":") {
+			host = "localhost" + host
+		}
+		ui := "API only"
+		if opts.StaticDir != "" {
+			ui = "http://" + host + "/grokdesk"
+		}
+		log.Printf("grokdesk serve (read-only) desk=%s ops=%s on %s; UI: %s; API: http://%s/api/grokdesk/snapshot", cfg.Name, cfg.OpsDir, *addr, ui, host)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			fatal(err)
+		}
 	case "kill":
 		if err := os.WriteFile(cfg.KillFile, []byte("manual\n"), 0o644); err != nil {
 			fatal(err)
