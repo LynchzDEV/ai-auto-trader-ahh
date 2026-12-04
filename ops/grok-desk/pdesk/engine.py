@@ -41,7 +41,8 @@ def get(path, **q):
                 import re
                 m = re.search(r"banned until (\d+)", body)
                 if m: until = int(m.group(1)) + 60_000
-                json.dump({"until": until, "code": e.code, "at": iso(), "body": body[:200]}, open(BAN_FILE, "w"))
+                if until > ban_until():   # only ever extend the shared ban file (the Go desks read it too)
+                    json.dump({"until": until, "code": e.code, "at": iso(), "body": body[:200], "by": "pdesk"}, open(BAN_FILE + ".tmp", "w")); os.replace(BAN_FILE + ".tmp", BAN_FILE)
                 raise BanError(f"binance {e.code}, pausing until {iso(until)}")
             if a == 2: raise
             time.sleep(1 + 2 * a)
@@ -186,7 +187,7 @@ class Desk:
     def open_pos(self, sym, sig, price, reason):
         L = self.L; eq = self.equity(); c = self.cfg
         sl = float(sig["sl_pct"]); d = sig["side"]
-        risk = float(c["risk_pct"]) / 100
+        risk = float(c["risk_pct"]) / 100 * float(sig.get("risk_mult", 1.0))   # AT-1: per-signal risk multiplier (desk8 stretch sizing)
         notional = min(eq * risk / sl, eq * float(c.get("max_notional_x", 5)))
         lev = max(1, min(int(c.get("max_leverage", 20)), int(0.6 / sl)))
         mg = notional / lev
@@ -199,10 +200,10 @@ class Desk:
                  trail_act=sig.get("trail_act_pct"), trail_dist=sig.get("trail_dist_pct"), open_time=now_ms(),
                  max_hold_ms=int(sig.get("hold_mins", 1440) * 60_000), fee_in=fee, funding=0.0, reason=reason, exit_rule=sig.get("exit_rule"),
                  last_1m=(now_ms() // 60_000) * 60_000, next_funding=int(self.prem.get(sym, {}).get("nextFundingTime", 0) or 0),
-                 liquidation=e * (1 - d * (1 / lev - 0.005)))
+                 liquidation=e * (1 - d * (1 / lev - 0.005)), meta=sig.get("meta"))
         L["next_id"] += 1; L["positions"].append(p); L["fees"] += fee
         self.log(f"OPEN #{p['id']} {p['side']} {sym} @ {e:.6g} notional {notional:.1f} lev {lev} sl {100*sl:.2f}% tp {('%.2f%%' % (100*tp)) if tp else '-'} | {reason}")
-        self.jlog("trades.jsonl", dict(ev="open", at=iso(), **{k: p[k] for k in ("id", "symbol", "side", "entry", "notional", "stop", "take", "reason")}))
+        self.jlog("trades.jsonl", dict(ev="open", at=iso(), **{k: p.get(k) for k in ("id", "symbol", "side", "entry", "notional", "stop", "take", "reason", "meta")}))
         return p
     def close_pos(self, p, px, why, slip=True):
         L = self.L; d = p["dir"]; x = px * (1 - d * SLIP) if slip else px
@@ -212,7 +213,7 @@ class Desk:
         L["realized"] -= p["fee_in"]; L["fees"] += fee
         t = dict(id=p["id"], symbol=p["symbol"], side=p["side"], qty=p["qty"], entry=p["entry"], exit=x, open_time=p["open_time"], close_time=now_ms(),
                  net_pnl=net, fees=p["fee_in"] + fee, funding=p["funding"], reason=why, entry_reason=p["reason"], notional=p["notional"], leverage=p["leverage"],
-                 r_multiple=round(net / (p["notional"] * p["sl_pct"]), 3) if p["sl_pct"] else None)
+                 r_multiple=round(net / (p["notional"] * p["sl_pct"]), 3) if p["sl_pct"] else None, meta=p.get("meta"))
         L["trades"].append(t); L["positions"] = [q for q in L["positions"] if q["id"] != p["id"]]
         self.log(f"CLOSE #{p['id']} {p['side']} {p['symbol']} @ {x:.6g} {why} net {net:+.2f}")
         self.jlog("trades.jsonl", dict(ev="close", at=iso(), **t))
