@@ -35,3 +35,7 @@ ui-bin/
 ui-static/
 *.parquet
 *.csv
+
+# UI build output and deps
+node_modules/
+ui-v2-static/

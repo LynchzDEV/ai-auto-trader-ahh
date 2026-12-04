@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-up: #34d399;
+  --color-down: #f87171;
+  --color-accent: #8b9dff;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --animate-spotlight: spotlight 2s ease 0.75s 1 forwards;
+}
+
+@keyframes spotlight {
+  0% { opacity: 0; transform: translate(-72%, -62%) scale(0.5); }
+  100% { opacity: 1; transform: translate(-50%, -40%) scale(1); }
+}
+
+:root { color-scheme: dark; -webkit-tap-highlight-color: transparent; }
+html, body { background: #09090b; }
+body { @apply text-zinc-100 antialiased font-sans; font-variant-numeric: tabular-nums; overscroll-behavior-y: none; }
+.num { font-variant-numeric: tabular-nums; }
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.snap-row { scroll-snap-type: x mandatory; scroll-padding-inline: 16px; }
+.snap-row > * { scroll-snap-align: start; }
+.pt-safe { padding-top: env(safe-area-inset-top); }
+.pb-tabbar { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+.pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+.px-safe { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+.chart-touch { touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+
+/* Two panes: foldables (viewport segments), landscape phones, tablets and desktop. */
+.panes { display: grid; grid-template-columns: minmax(300px, 42%) 1fr; height: 100dvh; }
+.pane { height: 100dvh; overflow-y: auto; overscroll-behavior: contain; }
+.pane-gap { display: none; }
+@media (min-width: 1100px) { .panes { grid-template-columns: 440px 1fr; } }
+@media (horizontal-viewport-segments: 2) {
+  .panes {
+    grid-template-columns: env(viewport-segment-width 0 0) calc(env(viewport-segment-left 1 0) - env(viewport-segment-right 0 0)) env(viewport-segment-width 1 0);
+  }
+  .pane-gap { display: block; background: #000; }
+}

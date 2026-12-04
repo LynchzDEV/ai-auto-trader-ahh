@@ -1,7 +1,12 @@
+"""Builds deploy-js/deploy.js for the Cloudflare MCP `execute` tool: uploads the static UI as Worker assets and the
+Worker script. Usage: ACCESS_AUD=... make_deploy.py [static_root] [worker.js]. Defaults: ../ui-v2-static (the React SPA
+built from ../ui-v2 with `npm run build`) and ./worker.js. Rollback: point both at a backup (old static dir + old worker.js)."""
 import base64, json, os, mimetypes, sys
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 from blake3 import blake3
 from pathlib import Path
-root = "/home/box/ahh-ops/grok-desk/ui-static"
+root = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else "/home/box/ahh-ops/grok-desk/ui-v2-static"
+worker_path = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else "/home/box/ahh-ops/grok-desk/cf-worker/worker.js"
 skip_exact = {"og-image.png", "sitemap.xml", "robots.txt", "browserconfig.xml"}
 files = {}
 for dp, _, fs in os.walk(root):
@@ -17,7 +22,7 @@ for dp, _, fs in os.walk(root):
         ct = mimetypes.guess_type(f)[0] or "application/octet-stream"
         files[rel] = dict(hash=h, size=len(data), b64=b64, ct=ct)
 cfg = dict(files={k: dict(hash=v["hash"], size=v["size"], b64=v["b64"], ct=v["ct"]) for k, v in files.items()},
-           worker=open("/home/box/ahh-ops/grok-desk/cf-worker/worker.js").read(),
+           worker=open(worker_path).read(),
            aud=os.environ["ACCESS_AUD"]  # do not hardcode; set ACCESS_AUD when deploying)
 js = "async () => {\nconst CFG = " + json.dumps(cfg) + ";\n" + r'''
 const log = [];
