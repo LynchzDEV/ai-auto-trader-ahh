@@ -1,6 +1,9 @@
 package grokdesk
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func flatBars(n int) []qbar {
 	bs := make([]qbar, n)
@@ -55,5 +58,39 @@ func TestRuleIntervals(t *testing.T) {
 	}
 	if intervalMS("1h") != 3600000 || intervalMS("15m") != 900000 || intervalMS("") != 900000 {
 		t.Fatal("intervalMS")
+	}
+}
+
+func TestEvalTrendDirections(t *testing.T) {
+	mk := func(step float64) []qbar {
+		var bs []qbar
+		p := 100.0
+		for i := 0; i < 120; i++ {
+			// a cross 20 bars before the end, then a steady trend in direction step
+			d := -step
+			if i >= 100 {
+				d = step
+			}
+			if i%3 == 0 {
+				d = -d * 0.3
+			}
+			o := p
+			p = p * (1 + d)
+			bs = append(bs, qbar{t: float64(i) * 300000, o: o, h: math.Max(o, p) * 1.001, l: math.Min(o, p) * 0.999, c: p, qv: 1e6})
+		}
+		return bs
+	}
+	leg := RuleLeg{Kind: "trend", Side: "both"}
+	for _, tc := range []struct {
+		step float64
+		want string
+	}{{0.002, "LONG"}, {-0.002, "SHORT"}} {
+		s := evalTrend(leg, mk(tc.step))
+		if s.Signal != tc.want && s.Signal != "NONE" {
+			t.Fatalf("step %v: got %s, want %s or NONE", tc.step, s.Signal, tc.want)
+		}
+		if s.Signal != "NONE" && (s.SLPct < 3 || s.SLPct > 8 || s.TPPct < 3.5) {
+			t.Fatalf("stop/target out of range: %+v", s)
+		}
 	}
 }

@@ -37,6 +37,18 @@ type RuleLeg struct {
 	MinBars int `json:"min_bars,omitempty"`
 	// TopN overrides rules.top_n for this leg (the leg only trades coins ranked 1..TopN by the scanner).
 	TopN int `json:"top_n,omitempty"`
+	// Kind selects the entry rule: "" or "wick" (wick fade, the fields above), or "trend"
+	// (EMA9/21 + RSI + MACD trend entry from Palm's old 5m strategy, see hf/STRATEGY.md).
+	Kind string `json:"kind,omitempty"`
+	// trend-leg parameters (defaults in evalTrend)
+	MaxCrossBars int     `json:"max_cross_bars,omitempty"` // EMA9/21 cross at most this many bars ago (early/mid move)
+	ExtATR       float64 `json:"ext_atr,omitempty"`        // skip when |close-EMA21| > ExtATR*ATR (exhausted)
+	SwingBars    int     `json:"swing_bars,omitempty"`     // stop beyond the swing low/high of the last N bars
+	SLMinPct     float64 `json:"sl_min_pct,omitempty"`
+	SLMaxPct     float64 `json:"sl_max_pct,omitempty"`
+	TPR          float64 `json:"tp_r,omitempty"`           // target in R
+	TrailActPct  float64 `json:"trail_act_pct,omitempty"`  // trailing activation, % move in favour
+	TrailDistPct float64 `json:"trail_dist_pct,omitempty"` // trailing distance, % from the best price
 }
 
 // RulesConfig is the mechanical entry engine that runs inside the desk at each 15m bar close
@@ -62,7 +74,7 @@ type RulesConfig struct {
 func (rc RulesConfig) ruleIntervals() []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, iv := range []string{"15m", "1h"} {
+	for _, iv := range []string{"5m", "15m", "1h"} {
 		for _, l := range rc.Legs {
 			if legInterval(l) == iv && !seen[iv] {
 				seen[iv] = true
@@ -83,6 +95,9 @@ func legInterval(l RuleLeg) string {
 func intervalMS(iv string) int64 {
 	if iv == "1h" {
 		return h1
+	}
+	if iv == "5m" {
+		return 5 * 60 * 1000
 	}
 	return m15
 }
@@ -228,6 +243,86 @@ func evalWick(rc RuleLeg, bs []qbar) RuleSignal {
 	return s
 }
 
+// evalTrend is the deterministic version of Palm's old 5m "score 4/4" trend entry (research/overhaul/r5/old.py,
+// types "s"): EMA9 vs EMA21 trend, close on the trend side of EMA9, RSI 50-75 (longs) / 25-50 (shorts),
+// MACD histogram in the trend direction, EMA cross at most MaxCrossBars ago, not exhausted, volume >= 0.4x.
+// Stop beyond the SwingBars swing, clamped to [SLMinPct, SLMaxPct]; target TPR x stop; fixed-% trailing.
+func evalTrend(rc RuleLeg, bs []qbar) RuleSignal {
+	n := len(bs)
+	h, l, c := make([]float64, n), make([]float64, n), make([]float64, n)
+	for i, b := range bs {
+		h[i], l[i], c[i] = b.h, b.l, b.c
+	}
+	def := func(v, d float64) float64 {
+		if v > 0 {
+			return v
+		}
+		return d
+	}
+	maxCross := rc.MaxCrossBars
+	if maxCross <= 0 {
+		maxCross = 36
+	}
+	swing := rc.SwingBars
+	if swing <= 0 {
+		swing = 10
+	}
+	e9, e21 := emaSeries(c, 9), emaSeries(c, 21)
+	_, _, hist := macdSeries(c, 12, 26, 9)
+	atr := atrWilder(h, l, c, 14)[n-1]
+	rsi := rsiWilder(c, 14)[n-1]
+	vma := 0.0
+	for i := n - 21; i < n-1; i++ {
+		vma += bs[i].qv
+	}
+	vma /= 20
+	b := bs[n-1]
+	vr := b.qv / math.Max(vma, 1)
+	s := RuleSignal{BarOpen: time.UnixMilli(int64(b.t)).UTC().Format(time.RFC3339), Close: F(b.c), RSI: F(round(rsi, 2)),
+		VolRatio: F(round(vr, 2)), Signal: "NONE"}
+	if atr <= 0 || b.c <= 0 || n < 60 {
+		return s
+	}
+	s.ATRPct = F(round(atr/b.c*100, 4))
+	up := e9[n-1] > e21[n-1]
+	cross := 0
+	for i := n - 1; i > 21 && (e9[i] > e21[i]) == (e9[i-1] > e21[i-1]); i-- {
+		cross++
+	}
+	ext := math.Abs(b.c-e21[n-1]) / atr
+	ok := cross <= maxCross && ext <= def(rc.ExtATR, 5) && vr >= 0.4
+	long := ok && up && b.c > e9[n-1] && rsi > 50 && rsi < 75 && hist[n-1] > 0
+	short := ok && !up && b.c < e9[n-1] && rsi < 50 && rsi > 25 && hist[n-1] < 0
+	if rc.Side == "long" {
+		short = false
+	}
+	if rc.Side == "short" {
+		long = false
+	}
+	lo, hi := b.l, b.h
+	for i := n - swing; i < n; i++ {
+		lo, hi = math.Min(lo, l[i]), math.Max(hi, h[i])
+	}
+	var sl float64
+	switch {
+	case long:
+		s.Signal = "LONG"
+		sl = (b.c - lo) / b.c * 100
+	case short:
+		s.Signal = "SHORT"
+		sl = (hi - b.c) / b.c * 100
+	default:
+		return s
+	}
+	sl = clamp(sl, def(rc.SLMinPct, 3), def(rc.SLMaxPct, 8))
+	s.SLPct = F(round(sl, 3))
+	s.TPPct = F(round(math.Max(sl*def(rc.TPR, 3), 3.5), 3))
+	if rc.TrailActPct > 0 && rc.TrailDistPct > 0 {
+		s.TrailAct, s.TrailDst = F(rc.TrailActPct), F(rc.TrailDistPct)
+	}
+	return s
+}
+
 // runRules evaluates every rule interval (15m, then 1h) once per closed bar and opens qualifying entries.
 // execute=false only evaluates (used by the rules-scan command).
 func (d *Desk) runRules(ctx context.Context, now time.Time, execute bool) {
@@ -339,9 +434,19 @@ func (d *Desk) runRulesTF(ctx context.Context, now time.Time, execute bool, iv s
 				continue
 			}
 			evaluated = true
-			s = evalWick(leg, closed)
+			if leg.Kind == "trend" {
+				s = evalTrend(leg, closed)
+			} else {
+				s = evalWick(leg, closed)
+			}
 			if s.Signal != "NONE" || li == len(legs)-1 {
-				if s.Signal != "NONE" {
+				if s.Signal != "NONE" && leg.Kind == "trend" {
+					risk := rc.RiskPct
+					if leg.RiskPct > 0 {
+						risk = leg.RiskPct
+					}
+					s.Leg, s.RiskPct, s.HoldMins = leg.Name, F(risk), F(leg.HoldMins)
+				} else if s.Signal != "NONE" {
 					sl := clamp(leg.SLATR*float64(s.ATRPct), d.S.Settings.MinSLPct, d.S.Settings.MaxSLPct)
 					s.Leg, s.SLPct, s.TPPct, s.HoldMins = leg.Name, F(round(sl, 3)), F(round(sl*leg.RR, 3)), F(leg.HoldMins)
 					risk := rc.RiskPct
