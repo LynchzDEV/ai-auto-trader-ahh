@@ -45,6 +45,29 @@ export function curveOf(d: Desk, pushedAt?: string): Pt[] {
 }
 export const baseOf = (d: Desk) => (isn(d.version?.start_equity) && d.version!.start_equity! > 0 ? d.version!.start_equity! : startOf(d))
 
+/** First moment this desk left its start equity, opened a position, or closed a trade. Null if it is still waiting. */
+export function firstActivity(d: Desk, pushedAt?: string): number | null {
+  const b = baseOf(d), C = curveOf(d, pushedAt), eps = Math.max(b * 0.0002, 0.05)
+  const hit = C.find((p) => Math.abs(p.equity - b) > eps)
+  let trade = Infinity
+  for (const t of d.trades || []) {
+    const x = isn(t.open_time) ? t.open_time : t.close_time
+    if (isn(x) && x < trade) trade = x
+  }
+  for (const p of d.positions || []) if (isn(p.open_time) && p.open_time < trade) trade = p.open_time
+  const ts = [hit?.t, Number.isFinite(trade) ? trade : null].filter(isn)
+  return ts.length ? Math.min(...ts) : null
+}
+export const isWaiting = (d: Desk, pushedAt?: string) => firstActivity(d, pushedAt) == null
+
+/** Equity points starting at the last 0% sample before the first move, so the line leaves the baseline instead of sitting on it. */
+export function activeCurve(d: Desk, pushedAt?: string): Pt[] {
+  const b = baseOf(d), C = curveOf(d, pushedAt), eps = Math.max(b * 0.0002, 0.05)
+  const i = C.findIndex((p) => Math.abs(p.equity - b) > eps)
+  if (i < 0) return []
+  return i > 0 ? C.slice(i - 1) : [{ t: C[i].t, equity: b }, ...C.slice(i)]
+}
+
 export type Fresh = { live: boolean; text: string; ageMs: number; flag: '' | 'killed' | 'halted' }
 export function freshOf(d: Desk, snap: Snapshot, now = Date.now()): Fresh {
   if (d.error || !d.account) return { live: false, text: 'no data', ageMs: 0, flag: '' }

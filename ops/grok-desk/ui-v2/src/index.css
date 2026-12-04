@@ -40,3 +40,28 @@ body { @apply text-zinc-100 antialiased font-sans; font-variant-numeric: tabular
   }
   .pane-gap { display: block; background: #000; }
 }
+
+/* Soft moving glow behind sticky headers (paused when the user asks for less motion). */
+.header-aura { position: relative; overflow: hidden; }
+.header-aura::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: -80% -30% -40%;
+  background:
+    radial-gradient(ellipse at 20% 0%, rgba(139, 157, 255, 0.18), transparent 55%),
+    radial-gradient(ellipse at 90% 120%, rgba(52, 211, 153, 0.1), transparent 50%);
+  animation: header-drift 16s ease-in-out infinite alternate;
+}
+@keyframes header-drift {
+  from { transform: translate3d(-8%, 0, 0); }
+  to { transform: translate3d(10%, 6%, 0); }
+}
+@keyframes trade-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.5); }
+  100% { box-shadow: 0 0 0 14px rgba(52, 211, 153, 0); }
+}
+.pulse-new { animation: trade-pulse 0.85s ease-out 2; }
+@media (prefers-reduced-motion: reduce) {
+  .header-aura::before, .pulse-new, .animate-spotlight { animation: none !important; }
+}

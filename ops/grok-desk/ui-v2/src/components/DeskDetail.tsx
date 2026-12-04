@@ -1,5 +1,5 @@
 import { Suspense, lazy, useMemo, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { EquityChart, RANGES, valueAt, type Range } from '@/components/charts'
 import { NumberTicker } from '@/components/ui/number-ticker'
 import { Badge, Card, Dot, Progress, Segmented, SectionTitle } from '@/components/ui/primitives'
@@ -90,7 +90,7 @@ export function DeskDetail({ snap, id, now }: { snap: Snapshot; id: string; now:
     <motion.div key={d.id} className="@container" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
       <div className="flex items-center gap-2 px-1 pt-2">
         <span className="size-2.5 rounded-full" style={{ background: colorOf(d, i) }} />
-        <h1 className="truncate text-[17px] font-semibold">{longName(d)}</h1>
+        <motion.h1 layoutId={'desk-name-' + d.id} className="truncate text-[17px] font-semibold">{longName(d)}</motion.h1>
         {f.flag && <Badge tone="bad">{f.flag}</Badge>}
         <span className="ml-auto flex items-center gap-1.5 text-[12px] text-zinc-500"><Dot live={f.live} />{f.live ? ago(f.ageMs) : f.text}</span>
       </div>
@@ -106,7 +106,9 @@ export function DeskDetail({ snap, id, now }: { snap: Snapshot; id: string; now:
         </div>
       </div>
       <Card className="mt-4 overflow-hidden">
-        <EquityChart desk={d} snap={snap} range={range} onScrub={setScrubT} height={360} />
+        <motion.div initial={{ clipPath: 'inset(0 100% 0 0)', opacity: 0.35 }} animate={{ clipPath: 'inset(0 0% 0 0)', opacity: 1 }} transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}>
+          <EquityChart desk={d} snap={snap} range={range} onScrub={setScrubT} height={360} />
+        </motion.div>
         <div className="flex items-center justify-between gap-2 border-t border-white/5 px-3 py-2">
           <div className="hidden gap-3 text-[11px] text-zinc-500 @lg:flex"><span>Equity + trades</span><span>Drawdown</span><span>PnL per trade</span></div>
           <Segmented id={'desk-range'} value={range} options={RANGES} onChange={setRange} className="w-full justify-between @lg:w-auto" />

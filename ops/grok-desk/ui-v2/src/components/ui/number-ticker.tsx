@@ -35,7 +35,13 @@ export function NumberTicker({
     if (isInView) {
       timer = setTimeout(() => {
         const to = direction === "down" ? startValue : value
-        animate(motionValue, to, { duration: 0.9, ease: [0.16, 1, 0.3, 1], onComplete: () => { if (ref.current) ref.current.textContent = fmt(to) } })
+        const reduce = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        if (reduce) {
+          motionValue.set(to)
+          if (ref.current) ref.current.textContent = fmt(to)
+        } else {
+          animate(motionValue, to, { duration: 0.9, ease: [0.16, 1, 0.3, 1], onComplete: () => { if (ref.current) ref.current.textContent = fmt(to) } })
+        }
       }, delay * 1000)
     }
 

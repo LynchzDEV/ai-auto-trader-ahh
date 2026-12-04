@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { motion } from 'motion/react'
+import { LayoutGroup, MotionConfig, motion } from 'motion/react'
 import { History, LayoutGrid, LineChart } from 'lucide-react'
 import { DeskDetail, DeskSwitcher } from '@/components/DeskDetail'
 import { Overview, useRanked } from '@/components/Overview'
@@ -67,14 +67,17 @@ export default function App() {
     if (route.page === 'versions' && location.hash && snap) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView()
   }, [route, snap])
 
+  const tree = dual ? 'dual' : 'phone'
   if (dual) {
     const right = route.page === 'versions' ? 'versions' : 'desk'
     return (
+      <MotionConfig reducedMotion="user">
+      <LayoutGroup id={tree}>
       <div className="panes">
         <aside className="pane relative border-r border-white/[0.06] px-safe pt-safe">
           <Spotlight className="-top-40 left-0 md:-top-20 md:left-40" fill="#8b9dff" />
-          <header className="sticky top-0 z-20 -mx-4 flex items-center justify-between gap-3 bg-zinc-950/80 px-4 py-3 backdrop-blur-xl">
-            <span className="text-[15px] font-semibold tracking-tight">Paper desks</span>
+          <header className="header-aura sticky top-0 z-20 -mx-4 flex items-center justify-between gap-3 bg-zinc-950/80 px-4 py-3 backdrop-blur-xl [&>*]:relative [&>*]:z-10">
+            <span className="relative text-[15px] font-semibold tracking-tight">Paper desks</span>
             <Freshness snap={snap} now={now} err={err} />
           </header>
           <div className="relative z-10 pb-8">
@@ -83,7 +86,7 @@ export default function App() {
         </aside>
         <div className="pane-gap" />
         <main className="pane px-safe pt-safe">
-          <header className="sticky top-0 z-20 -mx-4 flex items-center justify-between gap-3 bg-zinc-950/80 px-4 py-3 backdrop-blur-xl">
+          <header className="header-aura sticky top-0 z-20 -mx-4 flex items-center justify-between gap-3 bg-zinc-950/80 px-4 py-3 backdrop-blur-xl [&>*]:relative [&>*]:z-10">
             <Segmented id="dual-tabs" value={right} options={[{ v: 'desk', label: 'Desk' }, { v: 'versions', label: 'Versions' }]} onChange={(v) => go(v === 'versions' ? '/grokdesk/versions' : '/grokdesk/' + encodeURIComponent(deskId))} />
             <span className="text-[12px] text-zinc-600">paper only · read-only</span>
           </header>
@@ -92,14 +95,18 @@ export default function App() {
           </div>
         </main>
       </div>
+      </LayoutGroup>
+      </MotionConfig>
     )
   }
 
   const title = route.page === 'versions' ? 'Versions' : route.page === 'desk' ? 'Desks' : route.page === 'missing' ? 'Not found' : 'Overview'
   return (
+    <MotionConfig reducedMotion="user">
+    <LayoutGroup id={tree}>
     <div className="min-h-dvh">
-      <header className="pt-safe sticky top-0 z-30 border-b border-white/[0.04] bg-zinc-950/80 backdrop-blur-xl">
-        <div className="px-safe flex h-12 items-center justify-between">
+      <header className="header-aura pt-safe sticky top-0 z-30 border-b border-white/[0.04] bg-zinc-950/80 backdrop-blur-xl">
+        <div className="px-safe relative z-10 flex h-12 items-center justify-between">
           <span className="text-[17px] font-semibold tracking-tight">{title}</span>
           <Freshness snap={snap} now={now} err={err} />
         </div>
@@ -115,5 +122,7 @@ export default function App() {
       </main>
       <TabBar route={route} deskId={deskId} />
     </div>
+    </LayoutGroup>
+    </MotionConfig>
   )
 }

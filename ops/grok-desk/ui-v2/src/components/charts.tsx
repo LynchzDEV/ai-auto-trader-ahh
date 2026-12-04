@@ -2,10 +2,10 @@
 // vertical swipes still scroll the page.
 import { useEffect, useMemo, useRef } from 'react'
 import {
-  AreaSeries, BaselineSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
+  AreaSeries, BaselineSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, TickMarkType, createChart, createSeriesMarkers,
   type IChartApi, type ISeriesApi, type SeriesType, type Time, type UTCTimestamp,
 } from 'lightweight-charts'
-import { baseOf, colorOf, curveOf, fromChartTime, isn, shortName, toChartTime, uniq, type Desk, type Pt, type Snapshot } from '@/lib/data'
+import { activeCurve, baseOf, colorOf, curveOf, fromChartTime, isn, shortName, toChartTime, uniq, type Desk, type Pt, type Snapshot } from '@/lib/data'
 
 export type Range = '24h' | '3d' | '1w' | 'all'
 export const RANGES: { v: Range; label: string }[] = [{ v: '24h', label: '24H' }, { v: '3d', label: '3D' }, { v: '1w', label: '1W' }, { v: 'all', label: 'All' }]
@@ -25,7 +25,16 @@ function base(el: HTMLElement, extra: Parameters<typeof createChart>[1] = {}): I
     layout: { attributionLogo: false, background: { type: ColorType.Solid, color: 'transparent' }, textColor: '#71717a', fontSize: 11, fontFamily: 'ui-sans-serif, system-ui, -apple-system, sans-serif', panes: { separatorColor: 'rgba(255,255,255,0.06)', enableResize: false } },
     grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(255,255,255,0.04)' } },
     rightPriceScale: { borderVisible: false },
-    timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false, fixLeftEdge: true, fixRightEdge: true, lockVisibleTimeRangeOnResize: true },
+    timeScale: {
+      borderVisible: false, timeVisible: true, secondsVisible: false, fixLeftEdge: true, fixRightEdge: true, lockVisibleTimeRangeOnResize: true,
+      tickMarkFormatter: (t: Time, kind: TickMarkType) => {
+        const d = new Date(fromChartTime(t as number))
+        if (kind === TickMarkType.Year) return String(d.getFullYear())
+        if (kind === TickMarkType.Month) return d.toLocaleString('en-GB', { month: 'short' })
+        if (kind === TickMarkType.DayOfMonth) return d.toLocaleString('en-GB', { day: 'numeric', month: 'short' })
+        return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })
+      },
+    },
     crosshair: { mode: CrosshairMode.Magnet, vertLine: { color: 'rgba(255,255,255,0.25)', labelBackgroundColor: '#27272a', style: LineStyle.Solid, width: 1 }, horzLine: { visible: false, labelVisible: false } },
     handleScroll: false,
     handleScale: false,
@@ -79,17 +88,19 @@ export const valueAt = (C: Pt[], t: number) => {
   return C[lo]
 }
 
-/** Overview: every desk's % return since its version start on one chart, goal line at +100%. */
+/** Overview: every desk's % return on one chart. Flat/waiting desks are kept off the plot so they don't stack on 0%. */
 export function CompareChart({ snap, desks, range, goal, hidden, onScrub, height = 260 }: { snap: Snapshot; desks: Desk[]; range: Range; goal: boolean; hidden: Set<string>; onScrub: (t: number | null) => void; height?: number }) {
   const el = useRef<HTMLDivElement>(null), chart = useRef<IChartApi | null>(null), anchor = useRef<ISeriesApi<SeriesType> | null>(null), cb = useRef(onScrub)
   cb.current = onScrub
   const lines = useMemo(() => desks.filter((d) => !d.error && d.account && !hidden.has(d.id)).map((d) => {
     const i = desks.indexOf(d), b = baseOf(d)
-    return { d, color: colorOf(d, i), data: uniq(clip(curveOf(d, snap.pushed_at), range).map((p) => ({ time: toChartTime(p.t), value: 100 * (p.equity / b - 1) }))) }
-  }), [desks, snap, range, hidden])
+    const data = uniq(clip(activeCurve(d, snap.pushed_at), range).map((p) => ({ time: toChartTime(p.t), value: 100 * (p.equity / b - 1) })))
+    return { d, color: colorOf(d, i), data }
+  }).filter((l) => l.data.length >= 2), [desks, snap, range, hidden])
   useEffect(() => {
     if (!el.current) return
-    chart.current = base(el.current, { rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.12, bottom: 0.08 } } })
+    // Extra bottom margin so the lowest price label is not clipped (the old forced -1%/-5% scale caused a cut-off "-2.5%").
+    chart.current = base(el.current, { rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.14, bottom: 0.16 } } })
     return () => { chart.current?.remove(); chart.current = null; anchor.current = null }
   }, [])
   useEffect(() => {
@@ -97,22 +108,36 @@ export function CompareChart({ snap, desks, range, goal, hidden, onScrub, height
     if (!c) return
     for (const s of [...(c.panes()[0]?.getSeries() || [])]) c.removeSeries(s)
     anchor.current = null
-    lines.forEach((l, k) => {
+    const times = lines.flatMap((l) => l.data.map((p) => p.time))
+    const t0 = times.length ? Math.min(...times) : toChartTime(Date.now() - 3600e3)
+    const t1 = times.length ? Math.max(...times) : toChartTime(Date.now())
+    const fmt = { type: 'custom' as const, formatter: (v: number) => (v > 0 ? '+' : v < 0 ? '' : '') + v.toFixed(1) + '%', minMove: 0.01 }
+    const scale = (orig: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
+      const r = orig()
+      const vals = lines.flatMap((l) => l.data.map((p) => p.value))
+      let min = vals.length ? Math.min(0, ...vals) : 0
+      let max = vals.length ? Math.max(0, ...vals) : 1
+      if (r) { min = Math.min(min, r.priceRange.minValue); max = Math.max(max, r.priceRange.maxValue) }
+      if (goal) max = Math.max(max, 100)
+      if (max - min < 2) { max += 1; min -= 0.4 }
+      const pad = Math.max((max - min) * 0.08, 0.4)
+      // Pad down only a little, and never invent a large empty negative band.
+      return { priceRange: { minValue: min < 0 ? min - pad : -pad * 0.4, maxValue: max + pad } }
+    }
+    // One subtle neutral 0% baseline across the visible window (not a stack of coloured flat lines).
+    const zero = c.addSeries(LineSeries, {
+      color: 'rgba(161,161,170,0.4)', lineWidth: 1, lineStyle: LineStyle.Solid, priceLineVisible: false, lastValueVisible: false,
+      crosshairMarkerVisible: false, crosshairMarkerRadius: 0, priceFormat: fmt, autoscaleInfoProvider: scale,
+    })
+    zero.setData([{ time: t0 as UTCTimestamp, value: 0 }, { time: t1 as UTCTimestamp, value: 0 }])
+    anchor.current = zero
+    if (goal) zero.createPriceLine({ price: 100, color: '#fbbf24', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true, title: 'goal' })
+    lines.forEach((l) => {
       const s = c.addSeries(LineSeries, {
         color: l.color, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 4,
-        priceFormat: { type: 'custom', formatter: (v: number) => (v > 0 ? '+' : '') + v.toFixed(1) + '%', minMove: 0.01 },
-        autoscaleInfoProvider: (orig: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
-          const r = orig()
-          if (!r) return r
-          return { priceRange: { minValue: Math.min(r.priceRange.minValue, goal ? -5 : -1), maxValue: Math.max(r.priceRange.maxValue, goal ? 102 : 1) } }
-        },
+        priceFormat: fmt, autoscaleInfoProvider: scale,
       })
       s.setData(l.data.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })))
-      if (k === 0) {
-        anchor.current = s
-        s.createPriceLine({ price: 0, color: 'rgba(161,161,170,0.45)', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: '' })
-        s.createPriceLine({ price: 100, color: '#fbbf24', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true, title: 'goal' })
-      }
     })
     c.timeScale().fitContent()
   }, [lines, goal])
