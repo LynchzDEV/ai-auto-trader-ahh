@@ -1,5 +1,7 @@
 # Passive Income Ahh - AI-Powered Trading Platform
 
+Install, paper desks, the grok desk file bridge, and safety rules that match this tree are in [AGENTS.md](AGENTS.md). Prefer that file over the commands below when they disagree. Paper mode does not need exchange keys. Do not set `LIVE_TRADING` unless the human asked for live orders.
+
 ## Project Overview
 
 Passive Income Ahh is an AI-powered cryptocurrency futures trading platform built with Go (backend) and React (frontend). It integrates with OpenRouter for AI decision-making and Binance Futures for trade execution.
@@ -10,7 +12,7 @@ Passive Income Ahh is an AI-powered cryptocurrency futures trading platform buil
 passive-income-ahh/
 ├── server/                 # Go backend
 │   ├── ai/                # Legacy OpenRouter client
-│   ├── api/               # HTTP API server (Gin framework)
+│   ├── api/               # HTTP API server (net/http)
 │   ├── backtest/          # Backtesting engine
 │   ├── config/            # Configuration management
 │   ├── data/              # SQLite database
@@ -80,9 +82,11 @@ Analysis and thinking process...
 
 ### Backend (Go)
 ```bash
+./setup.sh
 cd server
-go build -o server .
-./server
+./bin/ahh status
+./bin/ahh paper --once
+./bin/ahh serve
 ```
 
 ### Frontend (React)
@@ -93,15 +97,7 @@ npm run dev
 ```
 
 ### Environment Variables
-Copy `server/.env.example` to `server/.env`:
-```bash
-OPENROUTER_API_KEY=sk-or-...
-OPENROUTER_MODEL=deepseek/deepseek-chat
-BINANCE_API_KEY=...
-BINANCE_SECRET_KEY=...
-BINANCE_TESTNET=true
-API_PORT=8080
-```
+Paper mode does not need keys. For the HTTP server, copy the repo-root `.env.example` to `server/.env` and leave secrets out of git. Live orders also require `LIVE_TRADING=true`. Field list: [AGENTS.md](AGENTS.md).
 
 ## API Endpoints
 

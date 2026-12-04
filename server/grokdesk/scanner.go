@@ -48,6 +48,9 @@ func (d *Desk) scan(ctx context.Context) error {
 		}
 		r := &row{t: t, rng: (t.High - t.Low) / t.Low * 100}
 		r.pre = 0.5*clamp(r.rng, 0, 80) + 0.3*clamp(math.Abs(t.ChangePct), 0, 50) + 3*math.Log10(t.QuoteVolume/1e6)
+		if sc.ScoreMode == "plain" {
+			r.pre = 0.5*r.rng + 0.3*math.Abs(t.ChangePct) + 3*math.Log10(t.QuoteVolume/1e6)
+		}
 		rows = append(rows, r)
 	}
 	if len(rows) == 0 {
@@ -69,6 +72,10 @@ func (d *Desk) scan(ctx context.Context) error {
 		}
 	}
 	for _, r := range pool {
+		if sc.ScoreMode == "plain" {
+			r.score = r.pre
+			continue
+		}
 		vals, ts, err := d.M.OIHist(ctx, r.t.Symbol)
 		if err == nil {
 			pc := 0.0

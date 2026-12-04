@@ -74,6 +74,7 @@ type Request struct {
 	LastResults  []Result       `json:"last_decision_results"`
 	CustomPrompt string         `json:"custom_prompt"`
 	Rules        []string       `json:"rules"`
+	RuleEngine   map[string]any `json:"rule_engine,omitempty"`
 	Response     any            `json:"response_schema"`
 }
 
@@ -173,6 +174,15 @@ func (d *Desk) buildRequest(now time.Time, syms []string, src map[string][]strin
 		"CLOSE inside the noise zone (pnl between lower/upper bound) is blocked unless confidence >= high_confidence_close_threshold, or the loss is beyond the lower bound / profit above the upper bound.",
 		"Optional top-level 'settings' (partial) retunes settings within hard_caps; optional 'watch' (<=4 symbols) adds symbols to the next requests for 6h. Any listed USDT perp with enough 24h volume can be traded; the desk fetches its data on demand.",
 		"long_score/short_score (0-4): trend(EMA9/21+price), MACD hist sign, RSI side (not extreme), volume ratio >= min.",
+	}
+	if rc := d.C.Rules; rc.Enabled {
+		r.RuleEngine = map[string]any{
+			"strategy": rc.Name, "active": true, "config": rc,
+			"note":         "The desk opens rule entries ITSELF at each 15m and 1h close (see STRATEGY.md). The decider must NOT open discretionary LONG/SHORT; write HOLD.",
+			"last_scan_at": d.S.Rules.ScannedAt, "last_bar_close_ms": d.S.Rules.LastBarClose, "signals": d.S.Rules.Signals,
+			"by_interval": d.S.Rules.ByInterval,
+		}
+		r.Rules = append([]string{fmt.Sprintf("RULE ENGINE ACTIVE (%s): entries are mechanical and made by the desk at each 15m and 1h bar close; decider writes HOLD only (no LONG/SHORT, no settings changes) unless Palm says otherwise.", rc.Name)}, r.Rules...)
 	}
 	r.Response = map[string]any{
 		"request_id": id, "decided_at": "RFC3339", "expires_at": "RFC3339 (<= now+30m)",

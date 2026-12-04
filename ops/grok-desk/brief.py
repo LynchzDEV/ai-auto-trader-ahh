@@ -85,4 +85,18 @@ if "--rules" in args:
     print("\nRULES"); [print(" -", x) for x in r["rules"]]
     print("\nRESPONSE SCHEMA", json.dumps(r["response_schema"]))
     print("\nCUSTOM PROMPT (Palm)\n" + r["custom_prompt"])
-print(f"\nTO DECIDE: {OPS}/write_decision.py --dec 'SYMBOLUSDT|LONG|conf=80|lev=10|size=20|sl=3|tp=12|reason=...'  (or --hold). Details: brief.py --sym X | --rules")
+re_ = r.get("rule_engine")
+if re_:
+    print(f"\nRULE ENGINE {re_.get('strategy')} ACTIVE: desk opens entries itself at 15m and 1h closes. Decider: write --hold only (see STRATEGY.md).")
+    print(f"  last scan {re_.get('last_scan_at') or '-'}  signals on last closed 15m bar:")
+    for x in re_.get("signals") or []:
+        if x.get("error"): print(f"   {x['symbol']:<14} ERROR {x['error'][:70]}"); continue
+        print(f"   {x['symbol']:<14} {x['signal']:<5} lw {g(x.get('lower_wick_atr'),3)} uw {g(x.get('upper_wick_atr'),3)} ATR  vol {g(x.get('vol_ratio'),3)}x  rsi {g(x.get('rsi'),3)}  {x.get('outcome','')}")
+    for iv, st in (re_.get("by_interval") or {}).items():
+        print(f"  [{iv}] last scan {st.get('scanned_at') or '-'}  signals on last closed {iv} bar:")
+        for x in st.get("signals") or []:
+            if x.get("error"): print(f"   {x['symbol']:<14} ERROR {x['error'][:70]}"); continue
+            print(f"   {x['symbol']:<14} {x['signal']:<5} lw {g(x.get('lower_wick_atr'),3)} uw {g(x.get('upper_wick_atr'),3)} ATR  vol {g(x.get('vol_ratio'),3)}x  rsi {g(x.get('rsi'),3)}  {x.get('outcome','')}")
+    print(f"\nTO DECIDE (rule mode): {OPS}/write_decision.py --hold --reason 'rule mode: <one-line status>'")
+else:
+    print(f"\nTO DECIDE: {OPS}/write_decision.py --dec 'SYMBOLUSDT|LONG|conf=80|lev=10|size=20|sl=3|tp=12|reason=...'  (or --hold). Details: brief.py --sym X | --rules")

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Desk versions</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#0b1020;color:#e5e7eb;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:1200px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:6px 0 2px}
+.sub{color:#9ca3af;font-size:12px;margin-bottom:14px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:16px}
+.card{background:#111827;border:1px solid #1f2937;border-radius:10px;padding:10px 12px}
+.card .k{color:#9ca3af;font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+.card .v{font-size:20px;font-weight:600;margin-top:2px}
+.pos{color:#34d399}.neg{color:#f87171}.muted{color:#9ca3af}
+section{background:#111827;border:1px solid #1f2937;border-radius:10px;padding:12px;margin-bottom:16px;overflow-x:auto}
+section h2{font-size:15px;margin:0 0 8px}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{padding:6px 8px;border-bottom:1px solid #1f2937;text-align:right;white-space:nowrap}
+th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td:nth-child(3){text-align:left}
+th{color:#9ca3af;font-weight:500}
+.pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:600}
+.long{background:#064e3b;color:#6ee7b7}.short{background:#7f1d1d;color:#fca5a5}
+#err{color:#fca5a5;margin:8px 0}
+svg{width:100%;height:120px;display:block}
+.ver{background:#172554;border:1px solid #1e40af;border-radius:10px;padding:8px 12px;margin:6px 0 8px;font-size:13px}
+details{margin:6px 0}summary{cursor:pointer;color:#93c5fd}
+
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
+.bar{background:#1f2937;border-radius:6px;height:8px;width:110px;display:inline-block;vertical-align:middle;overflow:hidden;margin-right:6px}
+.bar>i{display:block;height:100%}
+.nav{margin:2px 0 10px;font-size:13px}.nav a{color:#93c5fd;margin-right:14px}
+th.l,td.l{text-align:left!important}
+h3{font-size:14px;margin:12px 0 6px}
+.legend span{margin-right:14px;font-size:12px}
+</style></head>
+<body>
+<div class="wrap">
+<h1>Desk versions <span class="muted" style="font-size:13px">(each reset to 1000 USDT or redeploy is a new numbered version)</span></h1>
+<div class="nav" id="nav"><a href="/grokdesk/all">All desks</a><a href="/grokdesk/versions">Versions</a></div>
+<div class="sub" id="sub">Loading…</div><div id="err"></div>
+<div id="vers"></div>
+<script>
+(function(){
+var POLL=30000;
+function $(id){return document.getElementById(id)}
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function num(v,d){return (typeof v==='number'&&isFinite(v))?v.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d}):'–'}
+function px(v){if(typeof v!=='number')return '–';var a=Math.abs(v);return num(v,a>=100?2:a>=1?4:a>=0.01?5:8)}
+function sgn(v,d,suf){if(typeof v!=='number')return '<span class="muted">–</span>';var c=v>0?'pos':v<0?'neg':'muted';return '<span class="'+c+'">'+(v>0?'+':'')+num(v,d)+(suf||'')+'</span>'}
+function age(ms){var m=Math.max(0,(Date.now()-ms)/60000);if(m<60)return Math.round(m)+'m';var h=m/60;if(h<48)return h.toFixed(1)+'h';return (h/24).toFixed(1)+'d'}
+function bkk(ms){try{return new Date(ms).toLocaleString('en-GB',{timeZone:'Asia/Bangkok',month:'short',day:'2-digit',hour:'2-digit',minute:'2-digit'})}catch(e){return new Date(ms).toISOString()}}
+function side(s){s=String(s||'').toLowerCase();return '<span class="pill '+(s==='long'?'long':'short')+'">'+esc(s.toUpperCase())+'</span>'}
+function why(r){var m={trailing_stop:['trailing stop (locked profit)','#22c55e'],stop_loss:['stop loss','#ef4444'],take_profit:['take profit','#22c55e'],rule_max_hold:['max hold time','#94a3b8'],redeploy_close:['closed by redeploy','#f59e0b'],liquidation:['liquidation','#ef4444']};var v=m[r]||[r,'#94a3b8'];return '<span style="color:'+v[1]+'">'+esc(v[0])+'</span>'}
+function leg(r){var m=/\/(\w+):/.exec(r||'');return m?m[1]:''}
+
+function shortLabel(x){return String((x&&x.label)||(x&&x.id)||'').replace(/\s*\(.*\)\s*$/,'')}
+function navHtml(L){var h='<a href="/grokdesk/all">All desks</a><a href="/grokdesk/versions">Versions</a>';(L||[]).forEach(function(x){h+='<a href="/grokdesk/'+esc(x.id)+'">'+esc(shortLabel(x))+'</a>'});return h}
+
+function render(D){
+  var L=D.desks||[],key=JSON.stringify(L.map(function(x){return [x.id,(x.version||{}).n,(x.version||{}).trades,(x.versions||[]).length]}));
+  $('sub').textContent='Pushed '+(D.pushed_at||'?')+' UTC · '+L.length+' desks';
+  if(key===window.__vk)return;window.__vk=key;
+  var out='';
+  L.forEach(function(x){var v=x.version||{},VS=x.versions||[],c=x.color||'#e5e7eb';
+    out+='<section><h2><span class="dot" style="background:'+c+'"></span><a href="/grokdesk/'+esc(x.id)+'" style="color:#e5e7eb">'+esc(x.label)+'</a> <a href="/grokdesk/'+esc(x.id)+'" class="muted" style="font-size:12px;color:#93c5fd;font-weight:400">full page</a></h2>';
+    out+='<div class="ver"><b>Current: version '+esc(v.n)+'</b> · '+esc(v.name)+' · started '+bkk(v.started_ms)+' Bangkok · start '+num(v.start_equity,2)+' → now '+num(v.equity,2)+' ('+sgn(v.net_pnl,2)+', '+sgn(v.net_pnl_pct,2,'%')+') · '+esc(v.trades)+' trades'+(v.note?'<div class="muted" style="font-size:12px">'+esc(v.note)+'</div>':'')+'</div>';
+    out+='<table><tr><th class="l">Version</th><th class="l">Name</th><th class="l">Config</th><th class="l">Started (Bangkok)</th><th class="l">Ended</th><th>Start eq.</th><th>End eq.</th><th>Net PnL</th><th>Trades</th><th>Win rate</th><th>Max DD</th></tr>';
+    VS.forEach(function(p){out+='<tr><td class="l">v'+esc(p.n)+'</td><td class="l">'+esc(p.name)+'</td><td class="l">'+esc(p.config_name)+'</td><td class="l">'+bkk(p.started_ms)+'</td><td class="l">'+(p.ended_ms?bkk(p.ended_ms):'–')+'</td><td>'+num(p.start_equity,2)+'</td><td>'+num(p.end_equity,2)+'</td><td>'+sgn(p.net_pnl,2)+'</td><td>'+esc(p.trades)+'</td><td>'+(p.win_rate_pct==null?'–':num(p.win_rate_pct,1)+'%')+'</td><td>'+(p.max_drawdown_pct==null?'–':num(p.max_drawdown_pct,2)+'%')+'</td></tr>'});
+    if(!VS.length)out+='<tr><td class="l muted" colspan="11">No past versions.</td></tr>';
+    out+='</table>';
+    VS.forEach(function(p){var T=(p.trade_list||[]).slice().sort(function(a,b){return b.close_time-a.close_time});
+      out+='<details><summary>v'+esc(p.n)+' · '+esc(p.name)+' · '+T.length+' trades'+(p.note?' · '+esc(p.note):'')+'</summary><table><tr><th class="l">Closed (Bangkok)</th><th class="l">Symbol</th><th class="l">Side</th><th>Entry</th><th>Exit</th><th>Net PnL</th><th>Fees</th><th>Held</th><th>Exit reason</th></tr>';
+      T.forEach(function(t){out+='<tr><td class="l">'+bkk(t.close_time)+'</td><td class="l">'+esc(t.symbol)+'</td><td class="l">'+side(t.side)+'</td><td>'+px(t.entry)+'</td><td>'+px(t.exit)+'</td><td>'+sgn(t.net_pnl,3)+'</td><td>'+num(t.fees,3)+'</td><td>'+Math.round((t.close_time-t.open_time)/60000)+'m</td><td>'+why(t.reason)+'</td></tr>'});
+      if(!T.length)out+='<tr><td class="l muted" colspan="9">No trades in this version.</td></tr>';
+      out+='</table></details>'});
+    out+='</section>'});
+  $('vers').innerHTML=out;
+}
+
+function tick(){
+  if(document.hidden){setTimeout(tick,POLL);return}
+  fetch('/api/grokdesk/desks',{cache:'no-store'}).then(function(r){if(!r.ok)return r.text().then(function(t){throw new Error('HTTP '+r.status+' '+t.slice(0,120))});return r.json()})
+  .then(function(d){$('err').textContent='';if($('nav'))$('nav').innerHTML=navHtml(d.desks);render(d)}).catch(function(e){$('err').textContent='Could not load desks: '+e.message})
+  .then(function(){setTimeout(tick,POLL)});
+}
+tick();
+})();
+</script></div></body></html>

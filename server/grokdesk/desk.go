@@ -97,9 +97,15 @@ func (d *Desk) Run(ctx context.Context) error {
 		}
 		d.pollDecisions(ctx)
 		d.processPending(ctx)
+		// Sleep at most 5 s, but wake exactly at the next cycle (bar close + cycle_delay_sec) so rule
+		// entries go in seconds after the close.
+		wait := 5 * time.Second
+		if until := time.Until(d.nextCycle); until > 0 && until < wait {
+			wait = until
+		}
 		select {
 		case <-ctx.Done():
-		case <-time.After(5 * time.Second):
+		case <-time.After(wait):
 		}
 	}
 	return nil
@@ -168,6 +174,19 @@ func (d *Desk) Cycle(ctx context.Context) error {
 	if err := d.refreshPremium(ctx); err != nil {
 		return fmt.Errorf("premium index: %w", err)
 	}
+	// At each new 15m close the scanner ranking is refreshed first (one ticker call in plain mode), so the
+	// rules see the coins that are hot right now. Backtest: a ranking 1h stale cut the edge to a fraction
+	// (research/overhaul/../r3 lag.log); a fresh one at the close matches the research universe.
+	if d.C.Rules.Enabled && d.C.Scanner.Enabled && d.C.Rules.ScanAtClose {
+		bc := now.UnixMilli() - now.UnixMilli()%m15
+		if bc > d.S.Rules.LastBarClose && now.UnixMilli()-bc <= 330*1000 {
+			if err := d.scan(ctx); err != nil {
+				d.S.Scanner.LastError = err.Error()
+				d.logf("scanner error (rules use the previous ranking): %v", err)
+			}
+		}
+	}
+	d.runRules(ctx, now, true)
 	if d.scannerDue() && d.C.Scanner.Enabled {
 		if err := d.scan(ctx); err != nil {
 			d.S.Scanner.LastError = err.Error()
@@ -294,6 +313,10 @@ func (d *Desk) managePosition(sym string, closed []feed.Candle, now time.Time) {
 			continue
 		}
 		if tr, _ := d.B.Intrabar(sym, c.Open, c.High, c.Low, c.CloseTime); tr != nil {
+			if tr.Reason == "stop_loss" && m.Trailed {
+				tr.Reason = "trailing_stop"
+				d.B.Trades[len(d.B.Trades)-1].Reason = tr.Reason
+			}
 			d.logf("CLOSED %s intrabar reason=%s net=%.2f", sym, tr.Reason, tr.NetPnL)
 			delete(d.S.Meta, sym)
 			delete(d.S.NextFunding, sym)
@@ -325,7 +348,7 @@ func (d *Desk) managePosition(sym string, closed []feed.Candle, now time.Time) {
 	nowMS := now.UnixMilli()
 	switch {
 	case pos.Stop > 0 && ((pos.Side == "long" && px <= pos.Stop) || (pos.Side == "short" && px >= pos.Stop)):
-		d.closePos(sym, px, nowMS, "stop_loss")
+		d.closePos(sym, px, nowMS, stopReason(m))
 		return
 	case pos.Take > 0 && ((pos.Side == "long" && px >= pos.Take) || (pos.Side == "short" && px <= pos.Take)):
 		d.closePos(sym, px, nowMS, "take_profit")
@@ -345,6 +368,10 @@ func (d *Desk) managePosition(sym string, closed []feed.Candle, now time.Time) {
 	roe := favPct(pos.Side, pos.Entry, px) * float64(pos.Leverage)
 	if m.PeakROE >= s.MinProfitForDD && m.PeakROE > 0 && (m.PeakROE-roe)/m.PeakROE*100 >= s.DrawdownCloseThr {
 		d.closePos(sym, px, nowMS, "profit_drawdown")
+		return
+	}
+	if m.HoldUntil > 0 && nowMS >= m.HoldUntil {
+		d.closePos(sym, px, nowMS, "rule_max_hold")
 		return
 	}
 	if s.MaxHold && float64(nowMS-pos.OpenTime)/60000 >= s.MaxHoldMins {
@@ -371,6 +398,14 @@ func (d *Desk) gpTriggered(m *PosMeta, pos *paper.Position, px float64) bool {
 	return peak >= s.GPActivate && cur <= s.GPMin
 }
 
+// stopReason labels a stop exit: "trailing_stop" once the trail has moved the stop, else "stop_loss".
+func stopReason(m *PosMeta) string {
+	if m.Trailed {
+		return "trailing_stop"
+	}
+	return "stop_loss"
+}
+
 func (d *Desk) ratchetTrail(m *PosMeta, pos *paper.Position) {
 	if m.TrailDistance <= 0 || favPct(pos.Side, pos.Entry, m.PeakPrice) < m.TrailActivate {
 		return
@@ -378,9 +413,11 @@ func (d *Desk) ratchetTrail(m *PosMeta, pos *paper.Position) {
 	if pos.Side == "long" {
 		if ns := m.PeakPrice * (1 - m.TrailDistance/100); ns > pos.Stop {
 			pos.Stop = ns
+			m.Trailed = true
 		}
 	} else if ns := m.PeakPrice * (1 + m.TrailDistance/100); pos.Stop == 0 || ns < pos.Stop {
 		pos.Stop = ns
+		m.Trailed = true
 	}
 }
 
