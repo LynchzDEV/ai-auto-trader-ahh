@@ -1,0 +1,14 @@
+{
+ "versions": [
+  {
+   "n": 1,
+   "name": "grok-desk4",
+   "config_name": "vel_fade",
+   "config_hash": "a5a5652f3c55",
+   "started_ms": 1796381527270,
+   "start_equity": 1000.0,
+   "ended_ms": null,
+   "note": "first start"
+  }
+ ]
+}

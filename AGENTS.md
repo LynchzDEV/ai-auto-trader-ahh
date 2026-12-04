@@ -52,7 +52,7 @@ go build -o bin/ahhsearch ./cmd/ahhsearch
 go build -o bin/inspectbars ./cmd/inspectbars
 ```
 
-`./bin/ahh help` prints `usage: ahh <setup|status|paper|backtest|kill|unkill|serve>`. `grokdesk` with no arguments prints `usage: grokdesk <run|once|status|kill|unkill> --config desk.json` and exits 2.
+`./bin/ahh help` prints `usage: ahh <setup|status|paper|backtest|kill|unkill|serve>`. `grokdesk` with no arguments prints `usage: grokdesk <run|once|status|rules-scan|kill|unkill> --config desk.json` and exits 2.
 
 `go test ./...` from `server/` is the CI test command. It passed on this host after the toolchain download (see Tests).
 
@@ -141,7 +141,9 @@ Local image build is `server/Dockerfile` and `client/Dockerfile`. Those files we
 
 Code: `server/grokdesk/` and `server/cmd/grokdesk`. The process never calls an LLM API and never holds exchange keys.
 
-Config: `ops/grok-desk/desk.json` (the scripts' default) or a copy of `ops/grok-desk/desk.example.json`. `strategy_file` points at `palm-strategy.json` in the same directory. The desk reads that file's `config.coin_source`, `config.indicators`, `config.risk_control`, `config.custom_prompt`, and smart-find fields. Other keys in the strategy file are ignored. `settings_defaults` is merged on every load and **rejects unknown keys**. Unknown keys at the top level of `desk.json` are ignored by `encoding/json`. There is no `rules` or `scanner.score_mode` field in `grokdesk.Config`.
+Config: `ops/grok-desk/desk.json` (the scripts' default) or a copy of `ops/grok-desk/desk.example.json`. `strategy_file` points at `palm-strategy.json` in the same directory. The desk reads that file's `config.coin_source`, `config.indicators`, `config.risk_control`, `config.custom_prompt`, and smart-find fields. Other keys in the strategy file are ignored. `settings_defaults` is merged on every load and **rejects unknown keys**. Unknown keys at the top level of `desk.json` are ignored by `encoding/json`.
+
+Optional `rules` (`grokdesk.RulesConfig` in `server/grokdesk/rules.go`) is a mechanical entry engine inside the desk. With `rules.enabled` true it scans the scanner's top symbols at each rule bar close (`5m`, `15m`, or `1h` per leg) and opens paper positions itself. Leg kinds are `wick` (wick fade, the default) and `trend`. Per-leg `risk_pct`, `top_n`, and `interval`, plus `max_open` and `stale_secs` per interval, are optional. `scanner.score_mode` `plain` ranks by range, change, and volume only. `desk.example.json` has no `rules` block, so the example desk stays decider-only. `ops/grok-desk/desk.json` is the box profile and enables rules.
 
 Paths in the config are relative to the config file's directory (`ops_dir` overrides that). Defaults if omitted: `state/paper-grok.db`, `state/KILL`, equity 1000, fee 4 bps, slippage 8 bps, cycle 5 minutes, delay 8 seconds, decision TTL 12 minutes, `base_url` `https://www.binance.com`.
 
@@ -154,11 +156,12 @@ cd server
 ./bin/grokdesk status --config ../ops/grok-desk/desk.json
 ./bin/grokdesk once --config ../ops/grok-desk/desk.json
 ./bin/grokdesk run --config ../ops/grok-desk/desk.json
+./bin/grokdesk rules-scan --config ../ops/grok-desk/desk.json
 ./bin/grokdesk kill --config ../ops/grok-desk/desk.json
 ./bin/grokdesk unkill --config ../ops/grok-desk/desk.json
 ```
 
-`status` is always JSON. `run` loops. `once` runs a single cycle. `unkill` prints that the kill file, ledger latch, and drawdown peak were cleared and that a running desk must be restarted.
+`status` is always JSON. `run` loops. `once` runs a single cycle. `rules-scan` opens the desk read-only and prints the current rule signals as JSON. `unkill` prints that the kill file, ledger latch, and drawdown peak were cleared and that a running desk must be restarted.
 
 ### Files the desk and the decider share
 

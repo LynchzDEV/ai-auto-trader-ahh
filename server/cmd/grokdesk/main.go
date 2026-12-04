@@ -16,7 +16,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: grokdesk <run|once|status|kill|unkill> --config desk.json")
+		fmt.Fprintln(os.Stderr, "usage: grokdesk <run|once|status|rules-scan|kill|unkill> --config desk.json")
 		os.Exit(2)
 	}
 	cmd := os.Args[1]
@@ -58,6 +58,19 @@ func main() {
 		if err := d.Run(ctx); err != nil {
 			fatal(err)
 		}
+	case "rules-scan":
+		lg := log.New(os.Stderr, "", log.LstdFlags|log.LUTC)
+		d, err := grokdesk.OpenReadOnly(cfg, lg)
+		if err != nil {
+			fatal(err)
+		}
+		sigs, err := d.RulesScan(context.Background())
+		if err != nil {
+			fatal(err)
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(sigs)
 	case "kill":
 		if err := os.WriteFile(cfg.KillFile, []byte("manual\n"), 0o644); err != nil {
 			fatal(err)

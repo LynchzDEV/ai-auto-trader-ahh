@@ -1,0 +1,47 @@
+{
+ "_doc": "Desks shown on the web page. Each entry automatically gets a detail page at /grokdesk/<id>, plus a row on /grokdesk/all and /grokdesk/versions. To add a desk: append {id, label, config (relative to grok-desk/), port (free 127.0.0.1 port), versions (dir with versions.json or null), color}, then run cf-worker/run.sh stop && cf-worker/run.sh start. Do not use id all, versions or api. run.sh starts a read-only UI server for each entry; the pusher sends all of them. No Worker redeploy is needed for a new desk. Entries with self_served=true (pdesk desks desk4/desk5) serve their own snapshot on their port; run.sh does not start a grokdesk-ui server for them.",
+ "desks": [
+  {
+   "id": "main",
+   "label": "Main desk (wick v3, 1.5%)",
+   "config": "desk.json",
+   "port": 8088,
+   "versions": null,
+   "color": "#60a5fa"
+  },
+  {
+   "id": "hf",
+   "label": "HF desk (wick v3, 3% doubling run)",
+   "config": "hf/desk.json",
+   "port": 8089,
+   "versions": "hf/versions",
+   "color": "#34d399"
+  },
+  {
+   "id": "fast",
+   "label": "Fast desk (high-freq, high-risk)",
+   "config": "fast/desk.json",
+   "port": 8090,
+   "versions": "fast/versions",
+   "color": "#f472b6"
+  },
+  {
+   "id": "desk4",
+   "label": "Desk 4: cascade fade (r8, 3%)",
+   "config": "desk4/desk.json",
+   "port": 8091,
+   "versions": "desk4/versions",
+   "color": "#fbbf24",
+   "self_served": true
+  },
+  {
+   "id": "desk5",
+   "label": "Desk 5: pump fade (r8, frequent, 2%)",
+   "config": "desk5/desk.json",
+   "port": 8092,
+   "versions": "desk5/versions",
+   "color": "#a78bfa",
+   "self_served": true
+  }
+ ]
+}

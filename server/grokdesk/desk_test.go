@@ -55,8 +55,8 @@ func TestTrailingRatchetsThenStops(t *testing.T) {
 		t.Fatalf("trail should ratchet stop to ~107.8, got %+v", p)
 	}
 	d.managePosition("XUSDT", []feed.Candle{bar(eb+2*barMS, 109, 109, 107, 108)}, time.Now())
-	if len(d.B.Positions) != 0 || d.B.Trades[0].Reason != "stop_loss" || d.B.Trades[0].NetPnL <= 0 {
-		t.Fatalf("expected profitable trailing exit, got %+v", d.B.Trades)
+	if len(d.B.Positions) != 0 || d.B.Trades[0].Reason != "trailing_stop" || d.B.Trades[0].NetPnL <= 0 {
+		t.Fatalf("expected profitable trailing_stop exit, got %+v", d.B.Trades)
 	}
 }
 
@@ -164,5 +164,41 @@ func TestDeskDefaultsOverrideMinConfidenceAndScale(t *testing.T) {
 	}
 	if d.C.Caps.MaxLeverage != 20 || d.C.Caps.DailyLossPct != 20 || d.C.Caps.MaxDrawdownPct != 40 {
 		t.Fatalf("hard caps drifted: %+v", d.C.Caps)
+	}
+}
+
+func TestTrailingExitOnLiveMarkIsLabelled(t *testing.T) {
+	d := testDesk(t)
+	d.S.Settings.GuaranteedProfit = false
+	t0 := time.Now().UnixMilli() - 10*barMS
+	if _, err := d.B.Open("XUSDT", "short", 1000, 100, 5, 105, 0, t0); err != nil {
+		t.Fatal(err)
+	}
+	m := d.meta("XUSDT", d.B.Positions["XUSDT"])
+	m.TrailActivate, m.TrailDistance = 3, 2
+	d.prem["XUSDT"] = Premium{Mark: 95}
+	d.managePosition("XUSDT", nil, time.Now())
+	if p := d.B.Positions["XUSDT"]; p == nil || !m.Trailed || p.Stop > 97 {
+		t.Fatalf("trail should move the stop to ~96.9, got %+v %+v", p, m)
+	}
+	d.prem["XUSDT"] = Premium{Mark: 97.5}
+	d.managePosition("XUSDT", nil, time.Now())
+	if len(d.B.Trades) != 1 || d.B.Trades[0].Reason != "trailing_stop" || d.B.Trades[0].NetPnL <= 0 {
+		t.Fatalf("expected profitable trailing_stop exit, got %+v", d.B.Trades)
+	}
+}
+
+func TestPlainStopStaysStopLoss(t *testing.T) {
+	d := testDesk(t)
+	t0 := time.Now().UnixMilli() - 10*barMS
+	if _, err := d.B.Open("XUSDT", "long", 1000, 100, 5, 95, 0, t0); err != nil {
+		t.Fatal(err)
+	}
+	m := d.meta("XUSDT", d.B.Positions["XUSDT"])
+	m.TrailActivate, m.TrailDistance = 3, 2
+	d.prem["XUSDT"] = Premium{Mark: 94}
+	d.managePosition("XUSDT", nil, time.Now())
+	if len(d.B.Trades) != 1 || d.B.Trades[0].Reason != "stop_loss" {
+		t.Fatalf("expected stop_loss, got %+v", d.B.Trades)
 	}
 }
