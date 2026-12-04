@@ -178,8 +178,9 @@ func (d *Desk) buildRequest(now time.Time, syms []string, src map[string][]strin
 	if rc := d.C.Rules; rc.Enabled {
 		r.RuleEngine = map[string]any{
 			"strategy": rc.Name, "active": true, "config": rc,
-			"note":         "The desk opens rule entries ITSELF at each 15m close (see STRATEGY.md). The decider must NOT open discretionary LONG/SHORT; write HOLD.",
+			"note":         "The desk opens rule entries ITSELF at each 15m and 1h close (see STRATEGY.md). The decider must NOT open discretionary LONG/SHORT; write HOLD.",
 			"last_scan_at": d.S.Rules.ScannedAt, "last_bar_close_ms": d.S.Rules.LastBarClose, "signals": d.S.Rules.Signals,
+			"by_interval": d.S.Rules.ByInterval,
 		}
 		r.Rules = append([]string{fmt.Sprintf("RULE ENGINE ACTIVE (%s): entries are mechanical and made by the desk at each 15m and 1h bar close; decider writes HOLD only (no LONG/SHORT, no settings changes) unless Palm says otherwise.", rc.Name)}, r.Rules...)
 	}
