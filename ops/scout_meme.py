@@ -21,14 +21,16 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any
 
-OPS = Path("/home/box/ahh-ops")
-SRV = Path("/home/box/ahh/server")
+_HERE = Path(__file__).resolve().parent
+OPS = Path(os.environ.get("AHH_OPS", _HERE))
+SRV = Path(os.environ.get("AHH_SERVER", _HERE.parent / "server"))
 CFG_PATH = SRV / "paper-meme.json"
 LOG_DIR = OPS / "logs"
 SCOUT_LOG = LOG_DIR / "scout.jsonl"
 SCOUT_LATEST = LOG_DIR / "scout-latest.json"
 RELOAD_FLAG = OPS / "meme.reload"
 UA = "passive-income-ahh/paper-scout"
+FAPI = os.environ.get("AHH_FAPI_BASE", "https://www.binance.com").rstrip("/")
 
 MAIN_DESK_EXCLUDE = {"BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT"}
 # Stable / fiat-like, should never be "meme" picks
@@ -39,7 +41,6 @@ MAX_SYMBOLS = 8
 MIN_QUOTE_VOLUME = 20_000_000  # 24h notional USD
 MIN_TRADES = 8_000
 MIN_LISTED_DAYS = 30
-FAPI = "https://www.binance.com"
 GECKO = "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=meme-token&order=volume_desc&per_page=250&page=1"
 ICT = timezone(timedelta(hours=7))
 
@@ -307,8 +308,8 @@ def main() -> int:
     report = {
         "ts": now_ict().isoformat(timespec="seconds"),
         "sources": [
-            "https://www.binance.com/fapi/v1/exchangeInfo",
-            "https://www.binance.com/fapi/v1/ticker/24hr",
+            f"{FAPI}/fapi/v1/exchangeInfo",
+            f"{FAPI}/fapi/v1/ticker/24hr",
             "https://api.coingecko.com/api/v3/coins/markets?category=meme-token",
         ],
         "notes": notes,

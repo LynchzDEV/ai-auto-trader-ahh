@@ -4,12 +4,16 @@
 #   keep_alive_meme.sh          start supervisor if missing
 #   keep_alive_meme.sh stop     stop meme supervisor and meme paper process
 #   keep_alive_meme.sh scout    run one scout now (may request a meme-only reload)
+# Overrides: AHH_OPS, AHH_SERVER, AHH_MEME_CONFIG, AHH_BIN, AHH_LOG
 set -uo pipefail
-OPS=/home/box/ahh-ops
-SRV=/home/box/ahh/server
-CFG=$SRV/paper-meme.json
-LOG=$OPS/logs
-SELF=$OPS/keep_alive_meme.sh
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+OPS="${AHH_OPS:-$SCRIPT_DIR}"
+SRV="${AHH_SERVER:-$REPO_ROOT/server}"
+CFG="${AHH_MEME_CONFIG:-$SRV/paper-meme.json}"
+BIN="${AHH_BIN:-$SRV/bin/ahh}"
+LOG="${AHH_LOG:-$OPS/logs}"
+SELF="${AHH_KEEPALIVE_MEME:-$SCRIPT_DIR/keep_alive_meme.sh}"
 PATTERN="bin/ahh paper --config $CFG"
 SCOUT_EVERY_SEC=14400   # 4 hours
 STAMP=$OPS/scout.last_ok
@@ -44,7 +48,7 @@ reload_meme_if_needed() {
 start_paper() {
   echo "$(date '+%F %T %Z') starting meme paper bot" >>"$LOG/meme-keep_alive.log"
   ( cd "$SRV" && unset LIVE_TRADING BINANCE_API_KEY BINANCE_SECRET_KEY OPENROUTER_API_KEY; \
-    nohup ./bin/ahh paper --config "$CFG" >>"$LOG/meme-paper.out" 2>>"$LOG/meme-paper.err" & )
+    nohup "$BIN" paper --config "$CFG" >>"$LOG/meme-paper.out" 2>>"$LOG/meme-paper.err" & )
 }
 
 case "${1:-start}" in
@@ -64,14 +68,14 @@ case "${1:-start}" in
     done
     ;;
   start)
-    if pgrep -f "ahh-ops/keep_alive_meme.sh supervise" >/dev/null; then echo "meme supervisor already running"; exit 0; fi
+    if pgrep -f "$SELF supervise" >/dev/null; then echo "meme supervisor already running"; exit 0; fi
     nohup "$SELF" supervise >>"$LOG/meme-keep_alive.log" 2>&1 &
     echo "started meme supervisor pid $!"
     ;;
   scout)
     run_scout
     # If a supervisor is running it will reload within 60s; if not, reload now
-    if pgrep -f "ahh-ops/keep_alive_meme.sh supervise" >/dev/null; then
+    if pgrep -f "$SELF supervise" >/dev/null; then
       exit 0
     fi
     reload_meme_if_needed
@@ -80,7 +84,7 @@ case "${1:-start}" in
     fi
     ;;
   stop)
-    pkill -f "ahh-ops/keep_alive_meme.sh supervise" || true
+    pkill -f "$SELF supervise" || true
     pkill -f "$PATTERN" || true
     echo "meme desk stopped"
     ;;

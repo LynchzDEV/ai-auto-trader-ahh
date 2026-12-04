@@ -1,0 +1,64 @@
+{
+  "name": "grok",
+  "strategy_file": "palm-strategy.json",
+  "db_path": "state/paper-grok.db",
+  "kill_file": "state/KILL",
+  "initial_equity": 1000,
+  "fee_bps": 4,
+  "slippage_bps": 8,
+  "cycle_minutes": 5,
+  "cycle_delay_sec": 8,
+  "decision_ttl_mins": 12,
+  "accept_prev_requests": 1,
+  "min_liquidity_usd": 3000000,
+  "seeds": [
+    "FHEUSDT",
+    "IPUSDT",
+    "FRAXUSDT",
+    "FARTCOINUSDT"
+  ],
+  "scanner": {
+    "enabled": true,
+    "refresh_mins": 60,
+    "top_n": 10,
+    "oi_prefilter": 30,
+    "min_quote_volume_usd": 10000000,
+    "seed_rank_limit": 30,
+    "exclude_symbols": [
+      "USDCUSDT",
+      "BTCDOMUSDT"
+    ],
+    "max_request_symbols": 18
+  },
+  "caps": {
+    "max_leverage": 20,
+    "max_position_pct": 50,
+    "max_positions": 4,
+    "max_risk_per_trade_pct": 25,
+    "daily_loss_pct": 20,
+    "max_drawdown_pct": 40,
+    "min_sl_pct_floor": 0.5,
+    "max_tp_pct": 100,
+    "max_decision_ttl_mins": 30
+  },
+  "settings_defaults": {
+    "max_positions": 4,
+    "max_leverage": 20,
+    "max_position_pct": 50,
+    "max_risk_per_trade_pct": 25,
+    "min_risk_reward": 2,
+    "min_confidence": 60,
+    "safety_penalty_scale": 0.5,
+    "min_sl_pct": 0.5,
+    "max_sl_pct": 8,
+    "min_tp_pct": 0.5,
+    "guaranteed_profit": false,
+    "signal_confirmation": false,
+    "entry_safety_checks": false,
+    "default_trailing_stop": false,
+    "drawdown_close_threshold_pct": 100,
+    "min_profit_for_drawdown_roe_pct": 100000,
+    "max_hold_duration": false,
+    "noise_zone_protection": false
+  }
+}

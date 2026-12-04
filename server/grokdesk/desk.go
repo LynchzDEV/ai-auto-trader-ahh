@@ -346,7 +346,6 @@ func (d *Desk) managePosition(sym string, closed []feed.Candle, now time.Time) {
 		return
 	}
 	nowMS := now.UnixMilli()
-	// Live mark checks (covers the entry bar and the gap to the forming bar).
 	switch {
 	case pos.Stop > 0 && ((pos.Side == "long" && px <= pos.Stop) || (pos.Side == "short" && px >= pos.Stop)):
 		d.closePos(sym, px, nowMS, stopReason(m))

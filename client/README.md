@@ -1,10 +1,10 @@
 # Passive Income Ahh - Client
 
-React frontend for the AI-powered trading platform.
+React frontend for the AI-powered trading platform. Repo setup, including how this dev server talks to the API, is in [../AGENTS.md](../AGENTS.md).
 
 ## Tech Stack
 
-- **React 18** - UI framework
+- **React 19** - UI framework (`package.json`)
 - **TypeScript** - Type safety
 - **Vite** - Build tool
 - **TailwindCSS** - Styling

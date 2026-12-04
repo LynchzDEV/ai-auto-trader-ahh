@@ -41,11 +41,21 @@ go.work.sum
 node_modules/
 dist/
 
+# Python
+__pycache__/
+*.pyc
+
 # Data
 data/
 server/bin/
 server/paper.json
 *.db
+ops/grok-desk/requests/
+ops/grok-desk/decisions/
+ops/grok-desk/results/
+ops/grok-desk/state/
+ops/meme.reload
+ops/scout.last_ok
 *.sqlite
 *.sqlite3
 

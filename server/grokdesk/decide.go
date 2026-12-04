@@ -225,7 +225,6 @@ func (d *Desk) execEntry(ctx context.Context, p PendingEntry) {
 			return
 		}
 	}
-	// re-check state-dependent guards at execution time (pending entry itself is not counted).
 	saved := d.S.Pending
 	d.S.Pending = nil
 	err := d.preCheckEntry(dc)
@@ -275,7 +274,6 @@ func (d *Desk) execEntry(ctx context.Context, p PendingEntry) {
 		lev = s.MaxLeverage
 	}
 	notes := ""
-	// stop loss
 	slPct := dc.SLPct
 	if slPct <= 0 {
 		if (long && dc.SL >= mark) || (!long && dc.SL <= mark) {
@@ -292,7 +290,6 @@ func (d *Desk) execEntry(ctx context.Context, p PendingEntry) {
 	if math.Abs(slPct-orig) > 1e-9 {
 		notes += fmt.Sprintf(" sl %.2f%%->%.2f%%", orig, slPct)
 	}
-	// take profit / trailing
 	var tr *Trail
 	if dc.Trailing != nil && dc.Trailing.DistancePct > 0 {
 		t := *dc.Trailing
@@ -321,7 +318,6 @@ func (d *Desk) execEntry(ctx context.Context, p PendingEntry) {
 			return
 		}
 	}
-	// sizing
 	eq, _ := d.B.Equity(d.B.Marks)
 	sizePct := dc.SizePct
 	if sizePct <= 0 {
