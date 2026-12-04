@@ -1,0 +1,141 @@
+// Types and derivations for /api/grokdesk/desks (the pusher payload; see cf-worker/pusher.py desk_snapshot).
+import { useEffect, useState } from 'react'
+
+export type Pt = { t: number; equity: number }
+export type Trade = { symbol: string; side: string; qty?: number; entry?: number; exit?: number; open_time?: number; close_time: number; net_pnl: number; fees?: number; reason?: string }
+export type Position = { symbol: string; side: string; entry?: number; mark?: number; leverage?: number; notional?: number; stop?: number; take?: number; unrealized_pnl?: number; roe_pct?: number; open_time?: number; held_mins?: number; reason?: string }
+export type Version = { n?: number; name?: string; config_name?: string; started_ms?: number; ended_ms?: number | null; start_equity?: number; end_equity?: number; equity?: number; net_pnl?: number; net_pnl_pct?: number; trades?: number; win_rate_pct?: number | null; max_drawdown_pct?: number; note?: string; trade_list?: Trade[] }
+export type Account = { equity?: number; ledger_equity?: number; initial_equity?: number; realized_pnl?: number; unrealized_pnl?: number; day_pnl?: number; fees_paid?: number; drawdown_pct?: number; peak_equity?: number; open_positions?: number; closed_trades?: number; win_rate_pct?: number; killed?: boolean; target_equity?: number }
+export type Status = { killed?: boolean; halted?: boolean; desk_stale?: boolean; last_cycle?: string; last_cycle_age_sec?: number; cycle_minutes?: number }
+export type Desk = {
+  id: string; label?: string; color?: string; error?: string; generated_at?: string; strategy?: string; legs?: string[]
+  account?: Account; status?: Status; positions?: Position[]; trades?: Trade[]; closed_trades_version?: number
+  equity_curve?: Pt[]; version?: Version; versions?: Version[]
+}
+export type Snapshot = { pushed_at?: string; desks: Desk[] }
+
+export const isn = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
+const PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#22d3ee', '#fb923c', '#a3e635']
+export const colorOf = (d: Desk, i = 0) => d.color || PALETTE[i % PALETTE.length]
+export const shortName = (d: Desk) => String(d.label || d.id).replace(/\s*\(.*\)\s*$/, '').replace(/^Desk (\d+):.*$/, 'Desk $1')
+export const longName = (d: Desk) => String(d.label || d.id).replace(/\s*\(.*\)\s*$/, '')
+export const startOf = (d: Desk) => {
+  const a = d.account || {}, s = d.version?.start_equity
+  return isn(a.initial_equity) && a.initial_equity > 0 ? a.initial_equity : isn(s) && s > 0 ? s : 1000
+}
+export const pctOf = (d: Desk) => (isn(d.account?.equity) ? 100 * (d.account!.equity! / startOf(d) - 1) : null)
+export const maxDD = (d: Desk) => {
+  const x = [d.version?.max_drawdown_pct, d.account?.drawdown_pct].filter(isn)
+  return x.length ? Math.max(...x) : null
+}
+export const winRate = (d: Desk) => {
+  const T = d.trades || []
+  if (!T.length) return null
+  return (100 * T.filter((t) => t.net_pnl > 0).length) / T.length
+}
+
+/** Equity points since the current version start, plus the live point. Real points only. */
+export function curveOf(d: Desk, pushedAt?: string): Pt[] {
+  const V = d.version || {}, a = d.account || {}
+  const gen = Date.parse(d.generated_at || pushedAt || '') || Date.now()
+  let C = (d.equity_curve || []).filter((p) => isn(p.equity) && isn(p.t))
+  if (isn(V.started_ms) && isn(V.start_equity) && (!C.length || C[0].t > V.started_ms)) C = [{ t: V.started_ms, equity: V.start_equity }, ...C]
+  if (isn(a.equity) && (!C.length || C[C.length - 1].t < gen)) C = [...C, { t: gen, equity: a.equity }]
+  return C
+}
+export const baseOf = (d: Desk) => (isn(d.version?.start_equity) && d.version!.start_equity! > 0 ? d.version!.start_equity! : startOf(d))
+
+/** First moment this desk left its start equity, opened a position, or closed a trade. Null if it is still waiting. */
+export function firstActivity(d: Desk, pushedAt?: string): number | null {
+  const b = baseOf(d), C = curveOf(d, pushedAt), eps = Math.max(b * 0.0002, 0.05)
+  const hit = C.find((p) => Math.abs(p.equity - b) > eps)
+  let trade = Infinity
+  for (const t of d.trades || []) {
+    const x = isn(t.open_time) ? t.open_time : t.close_time
+    if (isn(x) && x < trade) trade = x
+  }
+  for (const p of d.positions || []) if (isn(p.open_time) && p.open_time < trade) trade = p.open_time
+  const ts = [hit?.t, Number.isFinite(trade) ? trade : null].filter(isn)
+  return ts.length ? Math.min(...ts) : null
+}
+export const isWaiting = (d: Desk, pushedAt?: string) => firstActivity(d, pushedAt) == null
+
+/** Equity points starting at the last 0% sample before the first move, so the line leaves the baseline instead of sitting on it. */
+export function activeCurve(d: Desk, pushedAt?: string): Pt[] {
+  const b = baseOf(d), C = curveOf(d, pushedAt), eps = Math.max(b * 0.0002, 0.05)
+  const i = C.findIndex((p) => Math.abs(p.equity - b) > eps)
+  if (i < 0) return []
+  return i > 0 ? C.slice(i - 1) : [{ t: C[i].t, equity: b }, ...C.slice(i)]
+}
+
+export type Fresh = { live: boolean; text: string; ageMs: number; flag: '' | 'killed' | 'halted' }
+export function freshOf(d: Desk, snap: Snapshot, now = Date.now()): Fresh {
+  if (d.error || !d.account) return { live: false, text: 'no data', ageMs: 0, flag: '' }
+  const push = Date.parse(snap.pushed_at || '') || 0, gen = Date.parse(d.generated_at || '') || push, st = d.status || {}
+  const age = now - Math.max(push, gen), cm = isn(st.cycle_minutes) ? st.cycle_minutes : 15
+  const cyc = isn(st.last_cycle_age_sec) ? st.last_cycle_age_sec * 1000 + (now - gen) : 0
+  const killed = !!(st.killed || d.account.killed), halted = !!st.halted
+  const why = killed ? 'killed' : halted ? 'halted' : st.desk_stale ? 'desk stale' : age > 15 * 60e3 ? 'no recent push' : cyc > Math.max(3 * cm, 15) * 60e3 ? 'no recent cycle' : ''
+  return { live: !why, text: why || 'live', ageMs: age, flag: killed ? 'killed' : halted ? 'halted' : '' }
+}
+
+export const nf = (x: unknown, d = 2) => (isn(x) ? x.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '–')
+export const sgn = (x: unknown, d = 2, suf = '') => (isn(x) ? (Number(x.toFixed(d)) > 0 ? '+' : '') + nf(x, d) + suf : '–')
+export const tone = (x: unknown) => (isn(x) ? (Number(x.toFixed(2)) > 0 ? 'text-up' : Number(x.toFixed(2)) < 0 ? 'text-down' : 'text-zinc-400') : 'text-zinc-500')
+export const px = (x: unknown) => {
+  if (!isn(x)) return '–'
+  const a = Math.abs(x)
+  if (a >= 1000) return nf(x, 2)
+  if (a >= 1) return nf(x, 4)
+  if (a === 0) return '0'
+  return Number(x.toPrecision(4)).toLocaleString('en-US', { maximumFractionDigits: 10 })
+}
+export const ago = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 90) return s + 's'
+  const m = Math.round(s / 60)
+  if (m < 90) return m + 'm'
+  const h = Math.round(m / 60)
+  return h < 48 ? h + 'h' : Math.round(h / 24) + 'd'
+}
+export const dur = (mins: unknown) => (!isn(mins) ? '–' : mins < 90 ? Math.round(mins) + 'm' : mins < 2880 ? (mins / 60).toFixed(1) + 'h' : (mins / 1440).toFixed(1) + 'd')
+export const when = (ms: unknown) => (isn(ms) && ms ? new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) : '–')
+
+/** lightweight-charts draws in UTC; shift to the viewer's local clock. Seconds, as the library wants. */
+export const toChartTime = (ms: number) => Math.floor((ms - new Date(ms).getTimezoneOffset() * 60000) / 1000)
+export const fromChartTime = (s: number) => {
+  const guess = s * 1000
+  return guess + new Date(guess).getTimezoneOffset() * 60000
+}
+/** Strictly increasing unique times (keeps the last value per second). */
+export function uniq<T extends { time: number }>(rows: T[]): T[] {
+  const out: T[] = []
+  for (const r of rows.sort((a, b) => a.time - b.time)) {
+    if (out.length && out[out.length - 1].time === r.time) out[out.length - 1] = r
+    else out.push(r)
+  }
+  return out
+}
+
+const POLL = 20000
+export function useSnapshot() {
+  const [snap, setSnap] = useState<Snapshot | null>(null)
+  const [err, setErr] = useState('')
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    let dead = false
+    const load = () => {
+      if (document.hidden) return
+      fetch('/api/grokdesk/desks', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
+        .then((s: Snapshot) => { if (!dead) { setSnap(s); setErr('') } })
+        .catch((e: Error) => { if (!dead) setErr(e.message) })
+    }
+    load()
+    const a = setInterval(load, POLL), b = setInterval(() => setNow(Date.now()), 5000)
+    const v = () => { if (!document.hidden) load() }
+    document.addEventListener('visibilitychange', v)
+    return () => { dead = true; clearInterval(a); clearInterval(b); document.removeEventListener('visibilitychange', v) }
+  }, [])
+  return { snap, err, now }
+}
