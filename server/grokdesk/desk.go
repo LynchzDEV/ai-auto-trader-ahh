@@ -174,7 +174,18 @@ func (d *Desk) Cycle(ctx context.Context) error {
 	if err := d.refreshPremium(ctx); err != nil {
 		return fmt.Errorf("premium index: %w", err)
 	}
-	// Rules run first, on the current scanner ranking, so entries are not delayed by a scanner refresh.
+	// At each new 15m close the scanner ranking is refreshed first (one ticker call in plain mode), so the
+	// rules see the coins that are hot right now. Backtest: a ranking 1h stale cut the edge to a fraction
+	// (research/overhaul/../r3 lag.log); a fresh one at the close matches the research universe.
+	if d.C.Rules.Enabled && d.C.Scanner.Enabled && d.C.Rules.ScanAtClose {
+		bc := now.UnixMilli() - now.UnixMilli()%m15
+		if bc > d.S.Rules.LastBarClose && now.UnixMilli()-bc <= 330*1000 {
+			if err := d.scan(ctx); err != nil {
+				d.S.Scanner.LastError = err.Error()
+				d.logf("scanner error (rules use the previous ranking): %v", err)
+			}
+		}
+	}
 	d.runRules(ctx, now, true)
 	if d.scannerDue() && d.C.Scanner.Enabled {
 		if err := d.scan(ctx); err != nil {

@@ -228,16 +228,15 @@ func (m *Market) PremiumAll(ctx context.Context) (map[string]Premium, error) {
 }
 
 func (m *Market) Tickers(ctx context.Context) ([]Ticker, error) {
-	var err error = fmt.Errorf("binance skipped (recent 418s)")
-	if m.binUp() {
-		var t []Ticker
-		t, err = m.binTickers(ctx)
-		if err == nil {
-			m.note("tickers", "binance")
-			return t, nil
-		}
-		m.binFailed()
+	// The scanner universe must come from Binance (the research universe); a Gate ticker list has a
+	// different symbol set and volumes. Retry Binance 4 times (rotating IPs) even after recent 418s.
+	b := &Market{Base: m.Base, HTTP: m.HTTP, Tries: 4}
+	t, err := b.binTickers(ctx)
+	if err == nil {
+		m.note("tickers", "binance")
+		return t, nil
 	}
+	m.binFailed()
 	gt, gerr := m.gateTickerList(ctx)
 	if gerr != nil {
 		return nil, fmt.Errorf("binance: %v; gate: %v", err, gerr)

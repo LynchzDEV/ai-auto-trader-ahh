@@ -35,6 +35,8 @@ type RuleLeg struct {
 	RiskPct float64 `json:"risk_pct,omitempty"`
 	// MinBars overrides rules.min_bars for this leg. 0 = rules.min_bars.
 	MinBars int `json:"min_bars,omitempty"`
+	// TopN overrides rules.top_n for this leg (the leg only trades coins ranked 1..TopN by the scanner).
+	TopN int `json:"top_n,omitempty"`
 }
 
 // RulesConfig is the mechanical entry engine that runs inside the desk at each 15m bar close
@@ -52,6 +54,8 @@ type RulesConfig struct {
 	MaxOpen map[string]int `json:"max_open,omitempty"`
 	// StaleSecs is how late after a bar close a scan may still trade, per interval. Defaults: 15m 330, 1h 330.
 	StaleSecs map[string]int `json:"stale_secs,omitempty"`
+	// ScanAtClose refreshes the scanner ranking at every 15m close right before the rules run.
+	ScanAtClose bool `json:"scan_at_close,omitempty"`
 }
 
 // ruleIntervals lists the intervals used by the legs, 15m first.
@@ -272,14 +276,28 @@ func (d *Desk) runRulesTF(ctx context.Context, now time.Time, execute bool, iv s
 			stale = int64(v)
 		}
 		if now.UnixMilli()-barClose > stale*1000 { // backtest: 5-min-late entries keep the edge, 10+ min do not
-			d.logf("rules[%s]: skip stale bar %s (desk woke %ds after close)", iv, time.UnixMilli(barClose).UTC().Format(time.RFC3339), (now.UnixMilli()-barClose)/1000)
+			d.logf("rules[%s]: skip stale bar %s (desk woke %ds after close)", iv, time.UnixMilli(barClose-step).UTC().Format(time.RFC3339), (now.UnixMilli()-barClose)/1000)
 			return
 		}
 	}
+	legTop := func(l RuleLeg) int {
+		if l.TopN > 0 {
+			return l.TopN
+		}
+		return rc.TopN
+	}
+	maxTop := 0
+	for _, l := range legs {
+		if legTop(l) > maxTop {
+			maxTop = legTop(l)
+		}
+	}
 	var syms []string
+	rankOf := map[string]int{}
 	for _, e := range d.S.Scanner.Ranking {
-		if e.Rank <= rc.TopN {
+		if e.Rank <= maxTop {
 			syms = append(syms, e.Symbol)
+			rankOf[e.Symbol] = e.Rank
 		}
 	}
 	var sigs []RuleSignal
@@ -304,6 +322,12 @@ func (d *Desk) runRulesTF(ctx context.Context, now time.Time, execute bool, iv s
 		var s RuleSignal
 		evaluated := false
 		for li, leg := range legs {
+			if rankOf[sym] > legTop(leg) {
+				if li == len(legs)-1 && !evaluated {
+					s = RuleSignal{Signal: "NONE", Error: fmt.Sprintf("rank %d is outside every leg's top_n", rankOf[sym])}
+				}
+				continue
+			}
 			need := rc.MinBars
 			if leg.MinBars > 0 {
 				need = leg.MinBars
