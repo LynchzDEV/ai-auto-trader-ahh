@@ -313,6 +313,10 @@ func (d *Desk) managePosition(sym string, closed []feed.Candle, now time.Time) {
 			continue
 		}
 		if tr, _ := d.B.Intrabar(sym, c.Open, c.High, c.Low, c.CloseTime); tr != nil {
+			if tr.Reason == "stop_loss" && m.Trailed {
+				tr.Reason = "trailing_stop"
+				d.B.Trades[len(d.B.Trades)-1].Reason = tr.Reason
+			}
 			d.logf("CLOSED %s intrabar reason=%s net=%.2f", sym, tr.Reason, tr.NetPnL)
 			delete(d.S.Meta, sym)
 			delete(d.S.NextFunding, sym)
@@ -345,7 +349,7 @@ func (d *Desk) managePosition(sym string, closed []feed.Candle, now time.Time) {
 	// Live mark checks (covers the entry bar and the gap to the forming bar).
 	switch {
 	case pos.Stop > 0 && ((pos.Side == "long" && px <= pos.Stop) || (pos.Side == "short" && px >= pos.Stop)):
-		d.closePos(sym, px, nowMS, "stop_loss")
+		d.closePos(sym, px, nowMS, stopReason(m))
 		return
 	case pos.Take > 0 && ((pos.Side == "long" && px >= pos.Take) || (pos.Side == "short" && px <= pos.Take)):
 		d.closePos(sym, px, nowMS, "take_profit")
@@ -395,6 +399,14 @@ func (d *Desk) gpTriggered(m *PosMeta, pos *paper.Position, px float64) bool {
 	return peak >= s.GPActivate && cur <= s.GPMin
 }
 
+// stopReason labels a stop exit: "trailing_stop" once the trail has moved the stop, else "stop_loss".
+func stopReason(m *PosMeta) string {
+	if m.Trailed {
+		return "trailing_stop"
+	}
+	return "stop_loss"
+}
+
 func (d *Desk) ratchetTrail(m *PosMeta, pos *paper.Position) {
 	if m.TrailDistance <= 0 || favPct(pos.Side, pos.Entry, m.PeakPrice) < m.TrailActivate {
 		return
@@ -402,9 +414,11 @@ func (d *Desk) ratchetTrail(m *PosMeta, pos *paper.Position) {
 	if pos.Side == "long" {
 		if ns := m.PeakPrice * (1 - m.TrailDistance/100); ns > pos.Stop {
 			pos.Stop = ns
+			m.Trailed = true
 		}
 	} else if ns := m.PeakPrice * (1 + m.TrailDistance/100); pos.Stop == 0 || ns < pos.Stop {
 		pos.Stop = ns
+		m.Trailed = true
 	}
 }
 

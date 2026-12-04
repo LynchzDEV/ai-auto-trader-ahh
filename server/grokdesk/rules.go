@@ -46,9 +46,11 @@ type RuleLeg struct {
 	SwingBars    int     `json:"swing_bars,omitempty"`     // stop beyond the swing low/high of the last N bars
 	SLMinPct     float64 `json:"sl_min_pct,omitempty"`
 	SLMaxPct     float64 `json:"sl_max_pct,omitempty"`
-	TPR          float64 `json:"tp_r,omitempty"`           // target in R
-	TrailActPct  float64 `json:"trail_act_pct,omitempty"`  // trailing activation, % move in favour
-	TrailDistPct float64 `json:"trail_dist_pct,omitempty"` // trailing distance, % from the best price
+	TPR          float64 `json:"tp_r,omitempty"` // target in R
+	// TPMinPct is the trend leg's minimum target in price % (nil = 3.5, the original floor; 0 = no floor).
+	TPMinPct     *float64 `json:"tp_min_pct,omitempty"`
+	TrailActPct  float64  `json:"trail_act_pct,omitempty"`  // trailing activation, % move in favour
+	TrailDistPct float64  `json:"trail_dist_pct,omitempty"` // trailing distance, % from the best price
 }
 
 // RulesConfig is the mechanical entry engine that runs inside the desk at each 15m bar close
@@ -246,7 +248,8 @@ func evalWick(rc RuleLeg, bs []qbar) RuleSignal {
 // evalTrend is the deterministic version of Palm's old 5m "score 4/4" trend entry (research/overhaul/r5/old.py,
 // types "s"): EMA9 vs EMA21 trend, close on the trend side of EMA9, RSI 50-75 (longs) / 25-50 (shorts),
 // MACD histogram in the trend direction, EMA cross at most MaxCrossBars ago, not exhausted, volume >= 0.4x.
-// Stop beyond the SwingBars swing, clamped to [SLMinPct, SLMaxPct]; target TPR x stop; fixed-% trailing.
+// Stop beyond the SwingBars swing (or SLATR x ATR when set), clamped to [SLMinPct, SLMaxPct]; target TPR x stop
+// (floored at TPMinPct, default 3.5%); optional fixed-% trailing.
 func evalTrend(rc RuleLeg, bs []qbar) RuleSignal {
 	n := len(bs)
 	h, l, c := make([]float64, n), make([]float64, n), make([]float64, n)
@@ -314,9 +317,16 @@ func evalTrend(rc RuleLeg, bs []qbar) RuleSignal {
 	default:
 		return s
 	}
+	if rc.SLATR > 0 { // ATR stop instead of the swing stop
+		sl = rc.SLATR * atr / b.c * 100
+	}
 	sl = clamp(sl, def(rc.SLMinPct, 3), def(rc.SLMaxPct, 8))
 	s.SLPct = F(round(sl, 3))
-	s.TPPct = F(round(math.Max(sl*def(rc.TPR, 3), 3.5), 3))
+	tpMin := 3.5
+	if rc.TPMinPct != nil {
+		tpMin = *rc.TPMinPct
+	}
+	s.TPPct = F(round(math.Max(sl*def(rc.TPR, 3), tpMin), 3))
 	if rc.TrailActPct > 0 && rc.TrailDistPct > 0 {
 		s.TrailAct, s.TrailDst = F(rc.TrailActPct), F(rc.TrailDistPct)
 	}

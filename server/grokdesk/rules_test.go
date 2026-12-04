@@ -94,3 +94,30 @@ func TestEvalTrendDirections(t *testing.T) {
 		}
 	}
 }
+
+func TestEvalTrendATRStopAndTargetFloor(t *testing.T) {
+	var bs []qbar
+	p := 100.0
+	for i := 0; i < 120; i++ {
+		d := -0.002
+		if i >= 100 {
+			d = 0.002
+		}
+		if i%3 == 0 {
+			d = -d * 0.3
+		}
+		o := p
+		p = p * (1 + d)
+		bs = append(bs, qbar{t: float64(i) * 900000, o: o, h: math.Max(o, p) * 1.001, l: math.Min(o, p) * 0.999, c: p, qv: 1e6})
+	}
+	zero := 0.0
+	leg := RuleLeg{Kind: "trend", Side: "both", SLATR: 2, SLMinPct: 0.1, SLMaxPct: 8, TPR: 2, TPMinPct: &zero}
+	s := evalTrend(leg, bs)
+	if s.Signal == "NONE" {
+		t.Skip("fixture did not fire")
+	}
+	want := 2 * float64(s.ATRPct)
+	if math.Abs(float64(s.SLPct)-want) > 0.01 || math.Abs(float64(s.TPPct)-2*float64(s.SLPct)) > 0.01 {
+		t.Fatalf("want sl=2xATR%%=%.3f and tp=2R, got sl %.3f tp %.3f", want, float64(s.SLPct), float64(s.TPPct))
+	}
+}

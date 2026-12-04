@@ -53,6 +53,7 @@ type PosMeta struct {
 	LastBar       int64   `json:"last_bar_open_ms"`
 	HoldUntil     int64   `json:"hold_until_ms,omitempty"` // rule entries: close at this time
 	RuleInterval  string  `json:"rule_interval,omitempty"` // rule entries: "15m" or "1h"
+	Trailed       bool    `json:"trailed,omitempty"`       // the trailing stop has moved the stop at least once
 }
 
 // PendingEntry is an accepted entry waiting for signal confirmation.
