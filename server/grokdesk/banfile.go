@@ -3,6 +3,7 @@ package grokdesk
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"sync"
@@ -28,9 +29,12 @@ var (
 func sharedBanUntil() time.Time {
 	banMu.Lock()
 	defer banMu.Unlock()
-	if time.Since(banRead) < 3*time.Second {
-		return banCache
-	}
+	return readBanLocked()
+}
+
+// readBanLocked reads the file on every call (it is a few bytes). A cached copy let a desk call Binance for
+// up to 3 s after another desk recorded a ban, and let a stale cache overwrite a longer ban with a shorter one.
+func readBanLocked() time.Time {
 	banRead = time.Now()
 	var v struct {
 		Until int64 `json:"until"`
@@ -49,7 +53,12 @@ func sharedBanRecord(code int, body, retryAfter string) {
 	until := time.Now().Add(2 * time.Minute)
 	if mm := banUntilRe.FindStringSubmatch(body); mm != nil {
 		if v, err := strconv.ParseInt(mm[1], 10, 64); err == nil {
-			until = time.UnixMilli(v).Add(5 * time.Second)
+			if len(mm[1]) <= 10 { // seconds, not milliseconds
+				v *= 1000
+			}
+			if u := time.UnixMilli(v).Add(5 * time.Second); u.After(until) {
+				until = u
+			}
 		}
 	} else if ra, err := strconv.Atoi(retryAfter); err == nil && ra > 0 {
 		until = time.Now().Add(time.Duration(ra+5) * time.Second)
@@ -58,12 +67,22 @@ func sharedBanRecord(code int, body, retryAfter string) {
 	}
 	banMu.Lock()
 	defer banMu.Unlock()
-	if until.After(banCache) {
+	unlock := lockBanFile() // cross-process read-compare-write (main/hf/fast often get the same 418 together)
+	defer unlock()
+	if until.After(readBanLocked()) { // compare with the file, not a cached copy: the ban only ever extends
 		banCache, banRead = until, time.Now()
 		b, _ := json.Marshal(map[string]any{"until": until.UnixMilli(), "code": code, "at": time.Now().Format(time.RFC3339), "body": trunc(body, 160), "by": "go-desk"})
-		tmp := banFilePath() + ".tmp"
-		if os.WriteFile(tmp, b, 0o644) == nil {
-			os.Rename(tmp, banFilePath())
+		// unique temp name: pdesk and the other Go desks write the same file
+		if f, err := os.CreateTemp(filepath.Dir(banFilePath()), ".binance_ban-*.tmp"); err == nil {
+			_, werr := f.Write(b)
+			cerr := f.Close()
+			if werr == nil && cerr == nil {
+				_ = os.Chmod(f.Name(), 0o644)
+				if os.Rename(f.Name(), banFilePath()) == nil {
+					return
+				}
+			}
+			os.Remove(f.Name())
 		}
 	}
 }

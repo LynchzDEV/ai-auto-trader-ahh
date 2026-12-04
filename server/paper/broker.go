@@ -410,12 +410,22 @@ func liquidationPrice(entry float64, lev int, side string) float64 {
 }
 
 func stopExit(pos *Position, open, high, low float64) (float64, string, bool) {
+	// Gap at the open: the open is the first traded price, so its order is known.
+	// Within the bar, the level nearer the open is reached first: the stop when it sits between the
+	// open and the liquidation price (the normal case), otherwise the liquidation. If the stop and the
+	// target are both inside the bar, the stop is taken (pessimistic).
 	if pos.Side == "long" {
 		if pos.Liq > 0 && open <= pos.Liq {
 			return open, "liquidation", true
 		}
 		if pos.Stop > 0 && open <= pos.Stop {
 			return open, "stop_loss", true
+		}
+		if pos.Take > 0 && open >= pos.Take {
+			return open, "take_profit", true
+		}
+		if pos.Stop > 0 && pos.Stop >= pos.Liq && low <= pos.Stop {
+			return pos.Stop, "stop_loss", true
 		}
 		if pos.Liq > 0 && low <= pos.Liq {
 			return pos.Liq, "liquidation", true
@@ -433,6 +443,12 @@ func stopExit(pos *Position, open, high, low float64) (float64, string, bool) {
 	}
 	if pos.Stop > 0 && open >= pos.Stop {
 		return open, "stop_loss", true
+	}
+	if pos.Take > 0 && open <= pos.Take {
+		return open, "take_profit", true
+	}
+	if pos.Stop > 0 && (pos.Liq <= 0 || pos.Stop <= pos.Liq) && high >= pos.Stop {
+		return pos.Stop, "stop_loss", true
 	}
 	if pos.Liq > 0 && high >= pos.Liq {
 		return pos.Liq, "liquidation", true

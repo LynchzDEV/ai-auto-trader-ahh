@@ -25,6 +25,26 @@ class BanError(Exception): pass
 def ban_until():
     try: return int(json.load(open(BAN_FILE)).get("until", 0))
     except Exception: return 0
+def record_ban(until, code, body=""):
+    """Write the shared ban file, only ever extending it. Read-compare-write runs under flock(BAN_FILE.lock), the
+    same lock the Go desks take (server/grokdesk/banlock_unix.go), and goes through a unique temp file, so two
+    writers can neither shorten a ban nor leave a half-written file (INV-B2, formal/banfile/BanFile.tla)."""
+    import fcntl, tempfile
+    with open(BAN_FILE + ".lock", "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        try:
+            if until <= ban_until(): return
+            fd, tmp = tempfile.mkstemp(prefix=".binance_ban.", suffix=".tmp", dir=os.path.dirname(BAN_FILE))
+            try:
+                with os.fdopen(fd, "w") as f:
+                    json.dump({"until": until, "code": code, "at": iso(), "body": body[:200], "by": "pdesk"}, f)
+                os.replace(tmp, BAN_FILE)
+            except BaseException:
+                try: os.remove(tmp)
+                except OSError: pass
+                raise
+        finally:
+            fcntl.flock(lk, fcntl.LOCK_UN)
 def get(path, **q):
     """Binance public GET. On 418/429 it records the ban/back-off in BAN_FILE and every pdesk desk stops calling
     Binance until then (requests during a ban extend it)."""
@@ -40,9 +60,11 @@ def get(path, **q):
                 body = e.read().decode(errors="ignore"); until = now_ms() + (120_000 if e.code == 429 else 600_000)
                 import re
                 m = re.search(r"banned until (\d+)", body)
-                if m: until = int(m.group(1)) + 60_000
-                if until > ban_until():   # only ever extend the shared ban file (the Go desks read it too)
-                    json.dump({"until": until, "code": e.code, "at": iso(), "body": body[:200], "by": "pdesk"}, open(BAN_FILE + ".tmp", "w")); os.replace(BAN_FILE + ".tmp", BAN_FILE)
+                if m:
+                    v = int(m.group(1))
+                    if len(m.group(1)) <= 10: v *= 1000      # Binance may state seconds; 10 digits read as ms would be 1970
+                    until = max(v + 60_000, now_ms() + 120_000)
+                record_ban(until, e.code, body)
                 raise BanError(f"binance {e.code}, pausing until {iso(until)}")
             if a == 2: raise
             time.sleep(1 + 2 * a)
