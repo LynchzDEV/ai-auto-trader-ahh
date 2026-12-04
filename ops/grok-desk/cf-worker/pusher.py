@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Reads the local read-only grokdesk UI snapshot and POSTs it to the grokdesk-ui Worker /ingest,
+which stores it in a SQLite Durable Object.
+
+Polls every 20s. Writes only when the snapshot changes (generated_at ignored), plus a 10-minute
+heartbeat so the freshness banner stays current while the desk is quiet. Well under the Workers
+Free Durable Object limits (100,000 requests/day and 100,000 SQL rows written/day; 20s interval
+is at most ~4,320 writes/day). Secret is read from ingest-secret (chmod 600) and never printed.
+"""
+import hashlib, json, os, time, urllib.request, urllib.error, datetime
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = "http://127.0.0.1:8088/api/grokdesk/snapshot"
+DST = "https://grokdesk-ui.shikidan-com.workers.dev/ingest"
+SECRET = open(os.path.join(HERE, "ingest-secret")).read().strip()
+POLL = 20
+HEARTBEAT = 10 * 60
+
+
+def log(m):
+    print(datetime.datetime.now().astimezone().isoformat(timespec="seconds"), m, flush=True)
+
+
+def fetch():
+    with urllib.request.urlopen(SRC, timeout=10) as r:
+        return r.read()
+
+
+REG = os.path.join(HERE, "desks.json")
+GD = os.path.dirname(HERE)
+
+
+def registry():
+    try:
+        return json.load(open(REG))["desks"]
+    except Exception:
+        return [{"id": "main", "label": "Main desk", "config": "desk.json", "port": 8088, "versions": None}]
+
+
+def desk_snapshot(e):
+    """Trimmed snapshot of one desk (its read-only UI server) + its numbered versions, for /grokdesk/all."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{e['port']}/api/grokdesk/snapshot", timeout=10) as r:
+            o = json.loads(r.read())
+    except Exception as ex:
+        return {"id": e["id"], "label": e.get("label", e["id"]), "color": e.get("color"), "error": f"{type(ex).__name__}"}
+    acct = o.get("account") or {}
+    trades = sorted(o.get("trades") or [], key=lambda t: t.get("close_time", 0))
+    curve = o.get("equity_curve") or []
+    cfg = {}
+    try:
+        cfg = json.load(open(os.path.join(GD, e["config"])))
+    except Exception:
+        pass
+    vs = []
+    if e.get("versions"):
+        try:
+            vs = json.load(open(os.path.join(GD, e["versions"], "versions.json")))["versions"]
+        except Exception:
+            vs = []
+    if vs:
+        cur = dict(vs[-1])
+    else:
+        cur = {"n": 1, "name": (cfg.get("rules") or {}).get("name", e["id"]), "started_ms": (curve[0].get("t") if curve else None) or (trades[0]["open_time"] if trades else None),
+               "start_equity": acct.get("initial_equity") or 1000.0, "note": "no versioning on this desk (single run)"}
+    st = cur.get("started_ms") or 0
+    trades = [t for t in trades if t.get("close_time", 0) >= st]
+    curve = [p for p in curve if (p.get("t") or 0) >= st] or curve[-1:]
+    if len(curve) > 300:
+        step = len(curve) / 300
+        curve = [curve[int(i * step)] for i in range(300)] + [curve[-1]]
+    eq = acct.get("equity")
+    if isinstance(eq, (int, float)) and cur.get("start_equity"):
+        cur["equity"] = eq; cur["net_pnl"] = round(eq - cur["start_equity"], 2)
+        cur["net_pnl_pct"] = round(100 * (eq / cur["start_equity"] - 1), 2)
+        cur["progress_to_2x_pct"] = round(100 * (eq / cur["start_equity"] - 1), 1)
+    eqs = [cur.get("start_equity") or 1000.0]
+    for t in trades:
+        eqs.append(eqs[-1] + t.get("net_pnl", 0))
+    pk, mdd = eqs[0], 0.0
+    for x in eqs + [p.get("equity") for p in curve if isinstance(p.get("equity"), (int, float))]:
+        pk = max(pk, x); mdd = max(mdd, 1 - x / pk)
+    wins = sum(1 for t in trades if t.get("net_pnl", 0) > 0)
+    cur.update(trades=len(trades), win_rate_pct=round(100 * wins / len(trades), 1) if trades else None, max_drawdown_pct=round(100 * mdd, 2))
+    past = []
+    for v in reversed(vs[:-1]):
+        v = dict(v)
+        try:
+            v["trade_list"] = sorted(json.load(open(os.path.join(GD, e["versions"], f"v{v['n']}", "trades.json"))), key=lambda t: t.get("close_time", 0))[-150:]
+        except Exception:
+            v["trade_list"] = []
+        past.append(v)
+    rules = cfg.get("rules") or {}
+    return {"id": e["id"], "label": e.get("label", e["id"]), "color": e.get("color"), "desk": o.get("desk"), "generated_at": o.get("generated_at"),
+            "strategy": rules.get("name"), "legs": [l.get("name") for l in rules.get("legs") or []],
+            "account": acct, "status": o.get("status"), "positions": o.get("positions") or [], "trades": trades[-100:], "closed_trades_version": len(trades),
+            "equity_curve": curve, "version": cur, "versions": past}
+
+
+def push(body):
+    req = urllib.request.Request(
+        DST, data=body, method="POST",
+        headers={"Authorization": "Bearer " + SECRET, "Content-Type": "application/json", "User-Agent": "grokdesk-pusher/2.0"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+last_hash, last_push, fails = None, 0.0, 0
+log("pusher start (poll 20s, change-only + 10m heartbeat, Durable Object SQLite)")
+while True:
+    t0 = time.time()
+    try:
+        d = json.loads(fetch())
+        d["desks"] = [desk_snapshot(e) for e in registry()]
+        body = json.dumps(d).encode()
+        d = json.loads(body)
+        d.pop("generated_at", None)
+        d.pop("pushed_at", None)
+        d["desks"] = [{k: v for k, v in x.items() if k not in ("generated_at", "status")} for x in d["desks"]]
+        h = hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()
+        age = t0 - last_push if last_push else 1e9
+        changed = h != last_hash
+        due = changed or last_hash is None or age >= HEARTBEAT
+        if due:
+            st = push(body)
+            if st == 200:
+                last_hash, last_push, fails = h, t0, 0
+                log(f"push ok changed={changed}")
+            elif st in (429, 503):
+                fails += 1
+                wait = min(60 * (2 ** (fails - 1)), 900)
+                log(f"push status {st}, backing off {wait:.0f}s (fail #{fails})")
+                time.sleep(wait)
+                continue
+            else:
+                fails += 1
+                wait = min(30 * fails, 300)
+                log(f"push status {st}, backing off {wait:.0f}s (fail #{fails})")
+                time.sleep(wait)
+                continue
+    except Exception as e:
+        fails += 1
+        if fails <= 3 or fails % 10 == 0:
+            log(f"error: {type(e).__name__}: {str(e)[:120]}")
+        time.sleep(min(60, 5 * fails))
+        continue
+    time.sleep(max(1, POLL - (time.time() - t0)))

@@ -1,0 +1,14 @@
+{
+ "versions": [
+  {
+   "n": 1,
+   "name": "grok-desk5",
+   "config_name": "pump_fade",
+   "config_hash": "213b9aec08de",
+   "started_ms": 1796381529121,
+   "start_equity": 1000.0,
+   "ended_ms": null,
+   "note": "first start"
+  }
+ ]
+}

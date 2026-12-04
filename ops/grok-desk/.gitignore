@@ -1,0 +1,37 @@
+# Secrets and credentials (never commit)
+ingest-secret
+**/ingest-secret
+.env
+.env.*
+*.pem
+credentials
+deploy-js/
+
+# Ledgers and runtime
+*.db
+*.db-wal
+*.db-shm
+state/
+**/state/
+logs/
+**/logs/
+*.log
+results/
+**/results/
+requests/
+**/requests/
+decisions/
+**/decisions/
+
+# Backups, virtualenvs, binaries, market-data dumps
+research/backup-*/
+**/backup-*/
+.venv*/
+**/.venv*/
+venv/
+__pycache__/
+*.pyc
+ui-bin/
+ui-static/
+*.parquet
+*.csv

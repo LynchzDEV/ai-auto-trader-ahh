@@ -65,3 +65,20 @@ temp/
 
 # CSV files
 # *.csv
+
+# ops/grok-desk: secrets, ledgers, runtime, backups, binaries, market data
+ops/grok-desk/**/ingest-secret
+ops/grok-desk/**/state/
+ops/grok-desk/**/logs/
+ops/grok-desk/**/results/
+ops/grok-desk/**/requests/
+ops/grok-desk/**/decisions/
+ops/grok-desk/**/*.db
+ops/grok-desk/**/*.db-wal
+ops/grok-desk/**/*.db-shm
+ops/grok-desk/research/backup-*/
+ops/grok-desk/ui-bin/
+ops/grok-desk/ui-static/
+ops/grok-desk/**/.venv*/
+ops/grok-desk/cf-worker/deploy-js/
+*.parquet

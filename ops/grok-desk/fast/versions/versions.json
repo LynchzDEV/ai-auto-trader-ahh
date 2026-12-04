@@ -1,0 +1,14 @@
+{
+ "versions": [
+  {
+   "n": 1,
+   "name": "fast_trend_wick_2pct run 1",
+   "config_name": "fast_trend_wick_2pct",
+   "config_hash": "81317698b36b",
+   "started_ms": 1796379312641,
+   "start_equity": 1000.0,
+   "ended_ms": null,
+   "note": "fast desk start: T5+T15 trend and W5 wick, 2% risk, up to 10x, 10 slots, 60% kill, 30% daily halt"
+  }
+ ]
+}

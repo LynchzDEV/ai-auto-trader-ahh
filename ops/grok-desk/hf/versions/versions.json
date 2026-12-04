@@ -1,0 +1,65 @@
+{
+ "versions": [
+  {
+   "n": 1,
+   "name": "hf_trend_wick_v1",
+   "config_name": "hf_trend_wick_v1",
+   "config_hash": "8e117f8db268",
+   "started_ms": 1796371740000,
+   "start_equity": 1000.0,
+   "ended_ms": 1796375660903,
+   "end_equity": 999.23,
+   "note": "first HF test: 5m trend + 5m/15m wick fades, 0.1% risk, 1.5%/0.8% trailing",
+   "archive": "../research/backup-20261204-hf-reset/state/paper-hf.db",
+   "trades": 17,
+   "net_pnl": -0.77,
+   "win_rate_pct": 47.1,
+   "fees": 0.3,
+   "max_drawdown_pct": 0.19
+  },
+  {
+   "n": 2,
+   "name": "hf_v2_sized",
+   "config_name": "hf_v2_sized",
+   "config_hash": "e03145e810d8",
+   "started_ms": 1796375660903,
+   "start_equity": 999.23,
+   "ended_ms": 1796377594407,
+   "end_equity": 991.2,
+   "note": "T15 trend + W5 wick, 0.5% risk, 2R targets, no trailing",
+   "archive": "../research/backup-20261204-hf-reset/state/paper-hf.db",
+   "trades": 6,
+   "net_pnl": -8.04,
+   "win_rate_pct": 33.3,
+   "fees": 0.46,
+   "max_drawdown_pct": 0.8
+  },
+  {
+   "n": 3,
+   "name": "wick_v3_aggr_3pct",
+   "config_name": "wick_v3_aggr_3pct",
+   "config_hash": "633f4907a1cc",
+   "started_ms": 1796377594407,
+   "start_equity": 991.2,
+   "ended_ms": 1796378590000,
+   "end_equity": 991.2,
+   "note": "main-desk wick v3 legs at 3%/2% risk (first start, carried 991.20, no trades)",
+   "archive": "../research/backup-20261204-hf-reset/state/paper-hf.db",
+   "trades": 0,
+   "net_pnl": 0,
+   "win_rate_pct": null,
+   "fees": 0,
+   "max_drawdown_pct": 0.0
+  },
+  {
+   "n": 4,
+   "name": "wick_v3_aggr_3pct run 1",
+   "config_name": "wick_v3_aggr_3pct",
+   "config_hash": "633f4907a1cc",
+   "started_ms": 1796378596607,
+   "start_equity": 1000.0,
+   "ended_ms": null,
+   "note": "reset to 1000 USDT, empty history (Palm 17:02): the doubling run"
+  }
+ ]
+}
