@@ -92,3 +92,4 @@ ops/grok-desk/ui-static/
 ops/grok-desk/**/.venv*/
 ops/grok-desk/cf-worker/deploy-js/
 *.parquet
+server/auto-trader-ahh

@@ -45,12 +45,6 @@ func (s *SettingsStore) Set(key, value string) error {
 	return err
 }
 
-// Delete removes a setting
-func (s *SettingsStore) Delete(key string) error {
-	_, err := db.Exec(`DELETE FROM settings WHERE key = ?`, key)
-	return err
-}
-
 // GetAll retrieves all settings as a map
 func (s *SettingsStore) GetAll() (map[string]string, error) {
 	rows, err := db.Query(`SELECT key, value FROM settings`)
@@ -215,10 +209,4 @@ func (s *SettingsStore) SaveDailyLossState(state *DailyLossState) error {
 		return err
 	}
 	return s.Set(key, string(data))
-}
-
-// ClearDailyLossState removes the daily loss state for a specific trader
-func (s *SettingsStore) ClearDailyLossState(traderID string) error {
-	key := "daily_loss_state:" + traderID
-	return s.Delete(key)
 }

@@ -59,34 +59,6 @@ func WithModel(model string) Option {
 	}
 }
 
-// WithBaseURL sets the base URL
-func WithBaseURL(url string) Option {
-	return func(c *Config) {
-		c.BaseURL = url
-	}
-}
-
-// WithTimeout sets the timeout
-func WithTimeout(timeout time.Duration) Option {
-	return func(c *Config) {
-		c.Timeout = timeout
-	}
-}
-
-// WithMaxRetries sets the max retries
-func WithMaxRetries(n int) Option {
-	return func(c *Config) {
-		c.MaxRetries = n
-	}
-}
-
-// WithTokenUsageCallback sets the token usage callback
-func WithTokenUsageCallback(cb TokenUsageCallback) Option {
-	return func(c *Config) {
-		c.OnTokenUsage = cb
-	}
-}
-
 // SetAPIKey implements AIClient
 func (c *Client) SetAPIKey(apiKey, customURL, customModel string) {
 	c.config.APIKey = apiKey
@@ -552,33 +524,6 @@ func isRetryableError(err error) bool {
 func NewOpenRouterClient(apiKey, model string) *Client {
 	return NewClient(
 		WithProvider(ProviderOpenRouter),
-		WithAPIKey(apiKey),
-		WithModel(model),
-	)
-}
-
-// NewDeepSeekClient creates a client configured for DeepSeek
-func NewDeepSeekClient(apiKey string) *Client {
-	return NewClient(
-		WithProvider(ProviderDeepSeek),
-		WithAPIKey(apiKey),
-		WithModel("deepseek-chat"),
-	)
-}
-
-// NewAnthropicClient creates a client configured for Anthropic
-func NewAnthropicClient(apiKey, model string) *Client {
-	return NewClient(
-		WithProvider(ProviderAnthropic),
-		WithAPIKey(apiKey),
-		WithModel(model),
-	)
-}
-
-// NewOpenAIClient creates a client configured for OpenAI
-func NewOpenAIClient(apiKey, model string) *Client {
-	return NewClient(
-		WithProvider(ProviderOpenAI),
 		WithAPIKey(apiKey),
 		WithModel(model),
 	)

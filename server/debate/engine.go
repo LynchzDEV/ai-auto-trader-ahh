@@ -23,13 +23,13 @@ type TradeExecutor func(session *Session, decisions []*Decision) error
 
 // Engine runs debate sessions
 type Engine struct {
-	sessions            map[string]*SessionWithDetails
-	clients             map[string]mcp.AIClient // provider -> client
-	eventChan           map[string]chan *Event  // sessionID -> event channel
-	cancels             map[string]context.CancelFunc
-	mu                  sync.RWMutex
-	marketCtxProvider   MarketContextProvider
-	tradeExecutor       TradeExecutor
+	sessions          map[string]*SessionWithDetails
+	clients           map[string]mcp.AIClient // provider -> client
+	eventChan         map[string]chan *Event  // sessionID -> event channel
+	cancels           map[string]context.CancelFunc
+	mu                sync.RWMutex
+	marketCtxProvider MarketContextProvider
+	tradeExecutor     TradeExecutor
 }
 
 // NewEngine creates a new debate engine
@@ -146,18 +146,6 @@ func (e *Engine) GetSession(id string) (*SessionWithDetails, error) {
 		return nil, fmt.Errorf("session not found: %s", id)
 	}
 	return session, nil
-}
-
-// GetEvents returns the event channel for a session
-func (e *Engine) GetEvents(sessionID string) (<-chan *Event, error) {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-
-	ch, exists := e.eventChan[sessionID]
-	if !exists {
-		return nil, fmt.Errorf("session not found: %s", sessionID)
-	}
-	return ch, nil
 }
 
 // Start begins a debate session
@@ -862,7 +850,6 @@ var (
 	// Safe regex: precisely match ```json code blocks
 	reJSONFence      = regexp.MustCompile(`(?is)` + "```json\\s*(\\[\\s*\\{.*?\\}\\s*\\])\\s*```")
 	reJSONArray      = regexp.MustCompile(`(?is)\[\s*\{.*?\}\s*\]`)
-	reArrayHead      = regexp.MustCompile(`^\[\s*\{`)
 	reInvisibleRunes = regexp.MustCompile("[\u200B\u200C\u200D\uFEFF]")
 
 	// XML tag extraction (supports any characters in reasoning chain)

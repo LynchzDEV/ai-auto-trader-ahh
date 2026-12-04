@@ -211,10 +211,6 @@ func (si *SignalIntegration) GetSignal(symbol string) *Signal {
 	return si.store.GetSignal(symbol)
 }
 
-// CleanupExpired removes expired signals and returns count
-func (si *SignalIntegration) CleanupExpired() int {
-	return si.store.CleanupExpired()
-}
 
 // assessmentToTradeDecision converts EntryAssessment to TradingDecision for immediate execution
 func (si *SignalIntegration) assessmentToTradeDecision(assessment *ai.EntryAssessment) *ai.TradingDecision {
@@ -252,12 +248,4 @@ func (si *SignalIntegration) createSignalFromAssessment(
 	)
 }
 
-// GetTriggerChecker returns the trigger checker for external use
-func (si *SignalIntegration) GetTriggerChecker() *TriggerChecker {
-	return si.triggerChecker
-}
 
-// GetSignalStore returns the signal store for external use
-func (si *SignalIntegration) GetSignalStore() *SignalStore {
-	return si.store
-}

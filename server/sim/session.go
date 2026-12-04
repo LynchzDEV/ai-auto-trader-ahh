@@ -359,6 +359,3 @@ func nextOpen(ser rules.Series, i int) int64 {
 	}
 	return cs[i].OpenTime + 3_600_000
 }
-
-// Points returns the equity curve recorded by the last Run.
-func (s *Session) Points() []point { return s.points }

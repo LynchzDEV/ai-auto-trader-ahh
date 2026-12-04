@@ -29,10 +29,6 @@ func (a *Account) GetCash() float64 {
 	return a.cash
 }
 
-// GetRealizedPnL returns total realized P&L
-func (a *Account) GetRealizedPnL() float64 {
-	return a.realizedPnL
-}
 
 // GetPositions returns all positions
 func (a *Account) GetPositions() map[string]*Position {
@@ -45,10 +41,6 @@ func (a *Account) GetPosition(symbol, side string) *Position {
 	return a.positions[key]
 }
 
-// HasPosition checks if a position exists
-func (a *Account) HasPosition(symbol, side string) bool {
-	return a.GetPosition(symbol, side) != nil
-}
 
 // Open opens a new position or adds to existing
 func (a *Account) Open(symbol, side string, quantity float64, leverage int, price float64, ts int64) (*Position, float64, float64, error) {
@@ -277,16 +269,6 @@ func (a *Account) computeLiquidationPrice(entry float64, leverage int, side stri
 	return entry * (1 + 1.0/float64(leverage))
 }
 
-// RestoreFromState restores account from a saved state
-func (a *Account) RestoreFromState(state *State) {
-	a.cash = state.Cash
-	a.realizedPnL = state.RealizedPnL
-	a.positions = make(map[string]*Position)
-	for k, v := range state.Positions {
-		posCopy := *v
-		a.positions[k] = &posCopy
-	}
-}
 
 // SaveToState saves account to state
 func (a *Account) SaveToState(state *State) {
