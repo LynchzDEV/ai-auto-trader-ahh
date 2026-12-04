@@ -433,7 +433,13 @@ func (d *Desk) ruleEntry(ctx context.Context, s RuleSignal, barClose int64, now 
 // RulesScan evaluates the rule now without trading (diagnostics).
 func (d *Desk) RulesScan(ctx context.Context) ([]RuleSignal, error) {
 	d.runRules(ctx, time.Now().UTC(), false)
-	return d.S.Rules.Signals, nil
+	out := append([]RuleSignal{}, d.S.Rules.Signals...)
+	for _, iv := range d.C.Rules.ruleIntervals() {
+		if st := d.S.Rules.ByInterval[iv]; st != nil {
+			out = append(out, st.Signals...)
+		}
+	}
+	return out, nil
 }
 
 // OpenReadOnly builds a desk for diagnostics: state and market only, no ledger, nothing is saved.
