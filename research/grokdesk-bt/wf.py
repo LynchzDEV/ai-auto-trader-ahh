@@ -1,6 +1,6 @@
 """Walk-forward grid: for each (signal params, exit params) compute portfolio metrics on every
 train window (3 months) and every test month. Selection happens in wf_select.py."""
-import sys, time, pickle, numpy as np, datetime as dt
+import sys, os, time, pickle, numpy as np, datetime as dt
 from engine import *; import fams
 fam=sys.argv[1]; side_filter=sys.argv[2] if len(sys.argv)>2 else None
 def ms(y,m): return int(dt.datetime(y,m,1,tzinfo=dt.timezone.utc).timestamp()*1000)
@@ -20,10 +20,9 @@ for gi,sp in enumerate(grids):
     if len(sg)<20: continue
     for ex in exits:
         tr=trades(sg,ex)
-        tw=[portfolio(tr,risk=0.02,start=a,end=b) for a,b in TRAIN]
-        te=[portfolio(tr,risk=0.02,start=a,end=b) for a,b in TEST]
-        full=portfolio(tr,risk=0.02)
+        res=portfolio_many(tr,TRAIN+TEST+[(None,None)],risk=0.02)
+        tw,te,full=res[:5],res[5:10],res[10]
         rows.append(dict(fam=fam,sp=sp,ex=ex,train=tw,test=te,full=full))
     print(f"{gi+1}/{len(grids)} {time.time()-t0:.0f}s",flush=True)
-pickle.dump(rows,open(f"wf_{fam}.pkl","wb"))
+pickle.dump(rows,open(os.environ.get("WF_OUT",f"wf_{fam}.pkl"),"wb"))
 print("done",len(rows))
