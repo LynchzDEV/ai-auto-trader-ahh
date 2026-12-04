@@ -79,11 +79,13 @@ type qbar struct{ t, o, h, l, c, qv float64 }
 // klines15q returns 15m bars with quote volume: Binance first (one attempt, no retry storm while
 // rate-limited), Gate.io as the fallback (its "sum" field is quote volume in USDT).
 func (d *Desk) klines15q(ctx context.Context, sym string, limit int) ([]qbar, string, error) {
-	var berr error = fmt.Errorf("binance cooling down")
-	if d.M.binUp() {
+	// Signals were researched on Binance candles, and Gate wicks/volume differ (vol_ratio corr ~0.8),
+	// so the rule always retries Binance (rotating IPs: a single 418 is common) before falling back.
+	var berr error
+	{
 		var raw [][]json.RawMessage
 		q := url.Values{"symbol": {sym}, "interval": {"15m"}, "limit": {strconv.Itoa(limit)}}
-		b := &Market{Base: d.M.Base, HTTP: d.M.HTTP, Tries: 1}
+		b := &Market{Base: d.M.Base, HTTP: d.M.HTTP, Tries: 4}
 		if berr = b.get(ctx, "/fapi/v1/klines", q, &raw); berr == nil {
 			out := make([]qbar, 0, len(raw))
 			for _, r := range raw {
@@ -175,7 +177,7 @@ func (d *Desk) runRules(ctx context.Context, now time.Time, execute bool) {
 			return
 		}
 		d.S.Rules.LastBarClose = barClose
-		if now.UnixMilli()-barClose > 4*60*1000 {
+		if now.UnixMilli()-barClose > 330*1000 { // backtest: 5-min-late entries keep the edge, 10+ min do not
 			d.logf("rules: skip stale bar %s (desk woke %ds after close)", time.UnixMilli(barClose).UTC().Format(time.RFC3339), (now.UnixMilli()-barClose)/1000)
 			return
 		}
