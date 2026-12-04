@@ -418,12 +418,7 @@ func (d *Desk) runRulesTF(ctx context.Context, now time.Time, execute bool, iv s
 				closed = append(closed, b)
 			}
 		}
-		// keep the trailing run of consecutive bars
-		k := len(closed) - 1
-		for k > 0 && int64(closed[k].t-closed[k-1].t) == step {
-			k--
-		}
-		closed = closed[k:]
+		closed = trailingRun(closed, step)
 		var s RuleSignal
 		evaluated := false
 		for li, leg := range legs {
@@ -495,6 +490,19 @@ func (d *Desk) runRulesTF(ctx context.Context, now time.Time, execute bool, iv s
 	d.logf("rules[%s]: bar %s scanned %d symbols, %d signals (%dms after close)", iv, time.UnixMilli(barClose-step).UTC().Format(time.RFC3339), len(sigs), n, time.Now().UnixMilli()-barClose)
 }
 
+// trailingRun keeps the trailing run of consecutive bars (no gaps of more than one step).
+// An empty input returns an empty run (the inline version indexed closed[-1:] and panicked).
+func trailingRun(closed []qbar, step int64) []qbar {
+	if len(closed) == 0 {
+		return closed
+	}
+	k := len(closed) - 1
+	for k > 0 && int64(closed[k].t-closed[k-1].t) == step {
+		k--
+	}
+	return closed[k:]
+}
+
 // ruleOpen counts open rule positions entered on interval iv.
 func (d *Desk) ruleOpen(iv string) int {
 	n := 0
@@ -527,7 +535,9 @@ func (d *Desk) ruleEntry(ctx context.Context, s RuleSignal, barClose int64, now 
 		return fmt.Sprintf("skipped: %s leg slots full (%d)", iv, lim)
 	}
 	eq, _ := d.B.Equity(d.B.Marks)
-	sl := float64(s.SLPct)
+	// Size on the stop execEntry will actually use (it clamps to the settings), so the loss at the stop
+	// stays within risk_pct even if a caller passes an unclamped sl_pct.
+	sl := clamp(float64(s.SLPct), st.MinSLPct, st.MaxSLPct)
 	risk := float64(s.RiskPct)
 	if risk <= 0 {
 		risk = rc.RiskPct

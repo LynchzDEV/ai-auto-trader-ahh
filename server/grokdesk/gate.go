@@ -16,7 +16,9 @@ import (
 // Prices track Binance closely; volumes are thinner, so quote volume is compared with a 0.1x floor.
 
 // binUp is false for 90s after a Binance call exhausted its retries, so a banned pool costs one slow call, not one per symbol.
-func (m *Market) binUp() bool { return time.Now().After(m.binDownUntil) }
+func (m *Market) binUp() bool {
+	return time.Now().After(m.binDownUntil) && !sharedBanUntil().After(time.Now())
+}
 
 func (m *Market) binFailed() { m.binDownUntil = time.Now().Add(90 * time.Second) }
 

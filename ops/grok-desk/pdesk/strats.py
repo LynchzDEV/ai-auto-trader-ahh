@@ -46,7 +46,7 @@ class Wick(Base):
             sl = clamp_sl(P["ksl"] * f["atrp"])
             out.append(dict(symbol=s, side=side, sl_pct=sl, tp_pct=sl * P["rr"] if P.get("rr") else None, hold_mins=P["hold_mins"],
                             reason=f"wick fade: {'lower' if side == 1 else 'upper'} wick {max(f['lw'], f['uw']):.2f} ATR, vol {f['vr']:.1f}x, RSI {f['rsi']:.0f}",
-                            rank_key=f["vr"]))
+                            rank_key=f["vr"], **({"trail_act_pct": sl * P["ta"], "trail_dist_pct": sl * P["tb"]} if P.get("ta") else {})))
         return out
 
 class PumpFade(Base):

@@ -1,0 +1,21 @@
+== BanFile_old.cfg
+Error: Invariant NoCallDuringBan is violated.
+169 states generated, 114 distinct states found, 84 states left on queue.
+== BanFile_old_shrink.cfg
+Error: Invariant NoShrink is violated.
+649 states generated, 405 distinct states found, 274 states left on queue.
+== BanFile_gofixed.cfg
+Error: Invariant NoShrink is violated.
+3138 states generated, 1517 distinct states found, 692 states left on queue.
+== BanFile_gofixed_calls.cfg
+Model checking completed. No error has been found.
+  because two distinct states had the same fingerprint:
+38401 states generated, 12937 distinct states found, 0 states left on queue.
+== BanFile_allfixed.cfg
+Model checking completed. No error has been found.
+  because two distinct states had the same fingerprint:
+11011 states generated, 4080 distinct states found, 0 states left on queue.
+== BanFile_allfixed_T5.cfg
+Model checking completed. No error has been found.
+  because two distinct states had the same fingerprint:
+91649 states generated, 30352 distinct states found, 0 states left on queue.
