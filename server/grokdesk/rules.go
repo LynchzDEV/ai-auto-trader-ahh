@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -28,6 +29,12 @@ type RuleLeg struct {
 	TrailActR  float64 `json:"trail_act_r"`
 	TrailDistR float64 `json:"trail_dist_r"`
 	HoldMins   float64 `json:"hold_mins"`
+	// Interval is the bar the leg runs on: "15m" (default) or "1h". Legs on the same interval share one scan.
+	Interval string `json:"interval,omitempty"`
+	// RiskPct overrides rules.risk_pct for this leg (percent of equity lost at the stop). 0 = rules.risk_pct.
+	RiskPct float64 `json:"risk_pct,omitempty"`
+	// MinBars overrides rules.min_bars for this leg. 0 = rules.min_bars.
+	MinBars int `json:"min_bars,omitempty"`
 }
 
 // RulesConfig is the mechanical entry engine that runs inside the desk at each 15m bar close
@@ -40,6 +47,40 @@ type RulesConfig struct {
 	MinBars      int       `json:"min_bars"`
 	TopN         int       `json:"top_n"`
 	Legs         []RuleLeg `json:"legs"`
+	// MaxOpen caps open rule positions per interval, e.g. {"15m":4,"1h":4}. Missing = no per-interval cap
+	// (the desk-wide max_positions still applies).
+	MaxOpen map[string]int `json:"max_open,omitempty"`
+	// StaleSecs is how late after a bar close a scan may still trade, per interval. Defaults: 15m 330, 1h 330.
+	StaleSecs map[string]int `json:"stale_secs,omitempty"`
+}
+
+// ruleIntervals lists the intervals used by the legs, 15m first.
+func (rc RulesConfig) ruleIntervals() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, iv := range []string{"15m", "1h"} {
+		for _, l := range rc.Legs {
+			if legInterval(l) == iv && !seen[iv] {
+				seen[iv] = true
+				out = append(out, iv)
+			}
+		}
+	}
+	return out
+}
+
+func legInterval(l RuleLeg) string {
+	if l.Interval == "" {
+		return "15m"
+	}
+	return l.Interval
+}
+
+func intervalMS(iv string) int64 {
+	if iv == "1h" {
+		return h1
+	}
+	return m15
 }
 
 // RuleSignal is one symbol's evaluation on the last closed 15m bar.
@@ -61,30 +102,49 @@ type RuleSignal struct {
 	SLPct    F      `json:"sl_pct,omitempty"`
 	TPPct    F      `json:"tp_pct,omitempty"`
 	Outcome  string `json:"outcome,omitempty"`
+	Interval string `json:"interval,omitempty"`
+	RiskPct  F      `json:"risk_pct,omitempty"`
 	Error    string `json:"error,omitempty"`
 	Source   string `json:"source,omitempty"`
 }
 
 // RulesState is persisted in state.json.
+// The 15m scan keeps the original fields; other intervals live in ByInterval.
 type RulesState struct {
+	LastBarClose int64                    `json:"last_bar_close_ms"`
+	ScannedAt    string                   `json:"scanned_at"`
+	Signals      []RuleSignal             `json:"signals"`
+	ByInterval   map[string]*RulesTFState `json:"by_interval,omitempty"`
+}
+
+// RulesTFState is the scan state of one non-15m interval.
+type RulesTFState struct {
 	LastBarClose int64        `json:"last_bar_close_ms"`
 	ScannedAt    string       `json:"scanned_at"`
 	Signals      []RuleSignal `json:"signals"`
 }
 
-const m15 = 15 * 60 * 1000
+const (
+	m15 = 15 * 60 * 1000
+	h1  = 60 * 60 * 1000
+)
 
 type qbar struct{ t, o, h, l, c, qv float64 }
 
 // klines15q returns 15m bars with quote volume: Binance first (one attempt, no retry storm while
 // rate-limited), Gate.io as the fallback (its "sum" field is quote volume in USDT).
 func (d *Desk) klines15q(ctx context.Context, sym string, limit int) ([]qbar, string, error) {
+	return d.klinesQ(ctx, sym, "15m", limit)
+}
+
+// klinesQ is klines15q for any interval ("15m", "1h").
+func (d *Desk) klinesQ(ctx context.Context, sym, interval string, limit int) ([]qbar, string, error) {
 	// Signals were researched on Binance candles, and Gate wicks/volume differ (vol_ratio corr ~0.8),
 	// so the rule always retries Binance (rotating IPs: a single 418 is common) before falling back.
 	var berr error
 	{
 		var raw [][]json.RawMessage
-		q := url.Values{"symbol": {sym}, "interval": {"15m"}, "limit": {strconv.Itoa(limit)}}
+		q := url.Values{"symbol": {sym}, "interval": {interval}, "limit": {strconv.Itoa(limit)}}
 		b := &Market{Base: d.M.Base, HTTP: d.M.HTTP, Tries: 4}
 		if berr = b.get(ctx, "/fapi/v1/klines", q, &raw); berr == nil {
 			out := make([]qbar, 0, len(raw))
@@ -109,7 +169,7 @@ func (d *Desk) klines15q(ctx context.Context, sym string, limit int) ([]qbar, st
 		}
 		d.M.binFailed()
 	}
-	cs, gerr := d.M.gateKlines(ctx, sym, "15m", limit)
+	cs, gerr := d.M.gateKlines(ctx, sym, interval, limit)
 	if gerr != nil {
 		return nil, "", fmt.Errorf("binance: %v; gate: %v", berr, gerr)
 	}
@@ -164,21 +224,55 @@ func evalWick(rc RuleLeg, bs []qbar) RuleSignal {
 	return s
 }
 
-// runRules evaluates the rule on the last closed 15m bar once per bar and opens qualifying entries.
+// runRules evaluates every rule interval (15m, then 1h) once per closed bar and opens qualifying entries.
 // execute=false only evaluates (used by the rules-scan command).
 func (d *Desk) runRules(ctx context.Context, now time.Time, execute bool) {
 	rc := d.C.Rules
 	if !rc.Enabled && execute {
 		return
 	}
-	barClose := now.UnixMilli() - now.UnixMilli()%m15
+	for _, iv := range rc.ruleIntervals() {
+		d.runRulesTF(ctx, now, execute, iv)
+	}
+}
+
+func (d *Desk) tfState(iv string) (last *int64, scanned *string, sigs *[]RuleSignal) {
+	if iv == "15m" {
+		return &d.S.Rules.LastBarClose, &d.S.Rules.ScannedAt, &d.S.Rules.Signals
+	}
+	if d.S.Rules.ByInterval == nil {
+		d.S.Rules.ByInterval = map[string]*RulesTFState{}
+	}
+	st := d.S.Rules.ByInterval[iv]
+	if st == nil {
+		st = &RulesTFState{}
+		d.S.Rules.ByInterval[iv] = st
+	}
+	return &st.LastBarClose, &st.ScannedAt, &st.Signals
+}
+
+func (d *Desk) runRulesTF(ctx context.Context, now time.Time, execute bool, iv string) {
+	rc := d.C.Rules
+	step := intervalMS(iv)
+	var legs []RuleLeg
+	for _, l := range rc.Legs {
+		if legInterval(l) == iv {
+			legs = append(legs, l)
+		}
+	}
+	lastClose, scannedAt, sigState := d.tfState(iv)
+	barClose := now.UnixMilli() - now.UnixMilli()%step
 	if execute {
-		if barClose <= d.S.Rules.LastBarClose {
+		if barClose <= *lastClose {
 			return
 		}
-		d.S.Rules.LastBarClose = barClose
-		if now.UnixMilli()-barClose > 330*1000 { // backtest: 5-min-late entries keep the edge, 10+ min do not
-			d.logf("rules: skip stale bar %s (desk woke %ds after close)", time.UnixMilli(barClose).UTC().Format(time.RFC3339), (now.UnixMilli()-barClose)/1000)
+		*lastClose = barClose
+		stale := int64(330)
+		if v, ok := rc.StaleSecs[iv]; ok && v > 0 {
+			stale = int64(v)
+		}
+		if now.UnixMilli()-barClose > stale*1000 { // backtest: 5-min-late entries keep the edge, 10+ min do not
+			d.logf("rules[%s]: skip stale bar %s (desk woke %ds after close)", iv, time.UnixMilli(barClose).UTC().Format(time.RFC3339), (now.UnixMilli()-barClose)/1000)
 			return
 		}
 	}
@@ -190,34 +284,47 @@ func (d *Desk) runRules(ctx context.Context, now time.Time, execute bool) {
 	}
 	var sigs []RuleSignal
 	for _, sym := range syms {
-		bs, srcName, err := d.klines15q(ctx, sym, 499)
+		bs, srcName, err := d.klinesQ(ctx, sym, iv, 499)
 		if err != nil {
-			sigs = append(sigs, RuleSignal{Symbol: sym, Signal: "NONE", Error: trunc(err.Error(), 120)})
+			sigs = append(sigs, RuleSignal{Symbol: sym, Signal: "NONE", Interval: iv, Error: trunc(err.Error(), 120)})
 			continue
 		}
 		var closed []qbar
 		for _, b := range bs {
-			if int64(b.t)+m15 <= barClose {
+			if int64(b.t)+step <= barClose {
 				closed = append(closed, b)
 			}
 		}
 		// keep the trailing run of consecutive bars
 		k := len(closed) - 1
-		for k > 0 && int64(closed[k].t-closed[k-1].t) == m15 {
+		for k > 0 && int64(closed[k].t-closed[k-1].t) == step {
 			k--
 		}
 		closed = closed[k:]
-		if len(closed) < rc.MinBars || int64(closed[len(closed)-1].t)+m15 != barClose {
-			sigs = append(sigs, RuleSignal{Symbol: sym, Signal: "NONE", Error: fmt.Sprintf("only %d consecutive closed 15m bars (need %d)", len(closed), rc.MinBars)})
-			continue
-		}
 		var s RuleSignal
-		for li, leg := range rc.Legs {
+		evaluated := false
+		for li, leg := range legs {
+			need := rc.MinBars
+			if leg.MinBars > 0 {
+				need = leg.MinBars
+			}
+			if len(closed) < need || len(closed) < 22 || int64(closed[len(closed)-1].t)+step != barClose {
+				if li == len(legs)-1 && !evaluated {
+					s = RuleSignal{Signal: "NONE", Error: fmt.Sprintf("only %d consecutive closed %s bars (need %d)", len(closed), iv, need)}
+				}
+				continue
+			}
+			evaluated = true
 			s = evalWick(leg, closed)
-			if s.Signal != "NONE" || li == len(rc.Legs)-1 {
+			if s.Signal != "NONE" || li == len(legs)-1 {
 				if s.Signal != "NONE" {
 					sl := clamp(leg.SLATR*float64(s.ATRPct), d.S.Settings.MinSLPct, d.S.Settings.MaxSLPct)
 					s.Leg, s.SLPct, s.TPPct, s.HoldMins = leg.Name, F(round(sl, 3)), F(round(sl*leg.RR, 3)), F(leg.HoldMins)
+					risk := rc.RiskPct
+					if leg.RiskPct > 0 {
+						risk = leg.RiskPct
+					}
+					s.RiskPct = F(risk)
 					if leg.TrailDistR > 0 {
 						s.TrailAct, s.TrailDst = F(round(sl*leg.TrailActR, 3)), F(round(sl*leg.TrailDistR, 3))
 					}
@@ -225,7 +332,7 @@ func (d *Desk) runRules(ctx context.Context, now time.Time, execute bool) {
 				break
 			}
 		}
-		s.Symbol, s.Source = sym, srcName
+		s.Symbol, s.Source, s.Interval = sym, srcName, iv
 		sigs = append(sigs, s)
 		time.Sleep(60 * time.Millisecond)
 	}
@@ -237,16 +344,35 @@ func (d *Desk) runRules(ctx context.Context, now time.Time, execute bool) {
 		}
 		s.Outcome = d.ruleEntry(ctx, *s, barClose, now)
 	}
-	d.S.Rules.Signals = sigs
-	d.S.Rules.ScannedAt = now.UTC().Format(time.RFC3339)
+	*sigState = sigs
+	*scannedAt = now.UTC().Format(time.RFC3339)
 	n := 0
 	for _, s := range sigs {
 		if s.Signal != "NONE" {
 			n++
-			d.logf("rules: %s %s %s wick %.2f/%.2f ATR vol %.1fx rsi %.1f -> %s", s.Symbol, s.Signal, s.Leg, s.LowWick, s.UpWick, s.VolRatio, s.RSI, s.Outcome)
+			d.logf("rules[%s]: %s %s %s wick %.2f/%.2f ATR vol %.1fx rsi %.1f -> %s", iv, s.Symbol, s.Signal, s.Leg, s.LowWick, s.UpWick, s.VolRatio, s.RSI, s.Outcome)
 		}
 	}
-	d.logf("rules: bar %s scanned %d symbols, %d signals", time.UnixMilli(barClose-m15).UTC().Format(time.RFC3339), len(sigs), n)
+	d.logf("rules[%s]: bar %s scanned %d symbols, %d signals (%dms after close)", iv, time.UnixMilli(barClose-step).UTC().Format(time.RFC3339), len(sigs), n, time.Now().UnixMilli()-barClose)
+}
+
+// ruleOpen counts open rule positions entered on interval iv.
+func (d *Desk) ruleOpen(iv string) int {
+	n := 0
+	for sym := range d.B.Positions {
+		m := d.S.Meta[sym]
+		if m == nil {
+			continue
+		}
+		tf := m.RuleInterval
+		if tf == "" && strings.HasPrefix(m.RequestID, "rules-") {
+			tf = "15m"
+		}
+		if tf == iv {
+			n++
+		}
+	}
+	return n
 }
 
 func (d *Desk) ruleEntry(ctx context.Context, s RuleSignal, barClose int64, now time.Time) string {
@@ -254,9 +380,20 @@ func (d *Desk) ruleEntry(ctx context.Context, s RuleSignal, barClose int64, now 
 	if _, ok := d.B.Positions[s.Symbol]; ok {
 		return "skipped: position already open"
 	}
+	iv := s.Interval
+	if iv == "" {
+		iv = "15m"
+	}
+	if lim, ok := rc.MaxOpen[iv]; ok && lim > 0 && d.ruleOpen(iv) >= lim {
+		return fmt.Sprintf("skipped: %s leg slots full (%d)", iv, lim)
+	}
 	eq, _ := d.B.Equity(d.B.Marks)
 	sl := float64(s.SLPct)
-	notional := eq * rc.RiskPct / sl
+	risk := float64(s.RiskPct)
+	if risk <= 0 {
+		risk = rc.RiskPct
+	}
+	notional := eq * risk / sl
 	maxMargin := eq * math.Min(rc.MaxMarginPct, st.MaxPositionPct) / 100
 	lev := int(math.Ceil(notional / maxMargin))
 	if lev < 1 {
@@ -267,6 +404,9 @@ func (d *Desk) ruleEntry(ctx context.Context, s RuleSignal, barClose int64, now 
 	}
 	size := math.Min(notional/float64(lev)/eq*100, st.MaxPositionPct)
 	id := "rules-" + time.UnixMilli(barClose).UTC().Format("20060102T1504Z")
+	if iv != "15m" {
+		id = "rules" + iv + "-" + time.UnixMilli(barClose).UTC().Format("20060102T1504Z")
+	}
 	dc := Decision{Symbol: s.Symbol, Action: s.Signal, Confidence: 99, Leverage: lev, SizePct: round(size, 3),
 		SLPct: sl, TPPct: float64(s.TPPct),
 		Reason: fmt.Sprintf("%s/%s: wick %.2f/%.2f ATR, vol %.1fx, rsi %.1f, close_pos %.2f", rc.Name, s.Leg, s.LowWick, s.UpWick, s.VolRatio, s.RSI, s.ClosePos)}
@@ -283,10 +423,11 @@ func (d *Desk) ruleEntry(ctx context.Context, s RuleSignal, barClose int64, now 
 	if pos == nil || m == nil || m.RequestID != id {
 		return "rejected (see results)"
 	}
+	m.RuleInterval = iv
 	if s.HoldMins > 0 {
 		m.HoldUntil = pos.OpenTime + int64(float64(s.HoldMins)*60000)
 	}
-	return fmt.Sprintf("executed %s %dx size %.1f%% sl %.2f%% tp %.2f%% trail %.2f/%.2f%% hold %.0fm", s.Leg, lev, size, sl, float64(s.TPPct), float64(s.TrailAct), float64(s.TrailDst), float64(s.HoldMins))
+	return fmt.Sprintf("executed %s risk %.2f%% %dx size %.1f%% sl %.2f%% tp %.2f%% trail %.2f/%.2f%% hold %.0fm", s.Leg, risk, lev, size, sl, float64(s.TPPct), float64(s.TrailAct), float64(s.TrailDst), float64(s.HoldMins))
 }
 
 // RulesScan evaluates the rule now without trading (diagnostics).

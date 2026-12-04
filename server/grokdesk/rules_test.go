@@ -46,3 +46,14 @@ func TestEvalWickLongShortNone(t *testing.T) {
 		t.Fatalf("low volume must not signal, got %s", s.Signal)
 	}
 }
+
+func TestRuleIntervals(t *testing.T) {
+	rc := RulesConfig{Legs: []RuleLeg{{Name: "h", Interval: "1h"}, {Name: "a"}, {Name: "b", Interval: "15m"}}}
+	iv := rc.ruleIntervals()
+	if len(iv) != 2 || iv[0] != "15m" || iv[1] != "1h" {
+		t.Fatalf("intervals %v", iv)
+	}
+	if intervalMS("1h") != 3600000 || intervalMS("15m") != 900000 || intervalMS("") != 900000 {
+		t.Fatal("intervalMS")
+	}
+}

@@ -181,7 +181,7 @@ func (d *Desk) buildRequest(now time.Time, syms []string, src map[string][]strin
 			"note":         "The desk opens rule entries ITSELF at each 15m close (see STRATEGY.md). The decider must NOT open discretionary LONG/SHORT; write HOLD.",
 			"last_scan_at": d.S.Rules.ScannedAt, "last_bar_close_ms": d.S.Rules.LastBarClose, "signals": d.S.Rules.Signals,
 		}
-		r.Rules = append([]string{fmt.Sprintf("RULE ENGINE ACTIVE (%s): entries are mechanical and made by the desk at 15m bar close; decider writes HOLD only (no LONG/SHORT, no settings changes) unless Palm says otherwise.", rc.Name)}, r.Rules...)
+		r.Rules = append([]string{fmt.Sprintf("RULE ENGINE ACTIVE (%s): entries are mechanical and made by the desk at each 15m and 1h bar close; decider writes HOLD only (no LONG/SHORT, no settings changes) unless Palm says otherwise.", rc.Name)}, r.Rules...)
 	}
 	r.Response = map[string]any{
 		"request_id": id, "decided_at": "RFC3339", "expires_at": "RFC3339 (<= now+30m)",

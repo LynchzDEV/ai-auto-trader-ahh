@@ -97,9 +97,15 @@ func (d *Desk) Run(ctx context.Context) error {
 		}
 		d.pollDecisions(ctx)
 		d.processPending(ctx)
+		// Sleep at most 5 s, but wake exactly at the next cycle (bar close + cycle_delay_sec) so rule
+		// entries go in seconds after the close.
+		wait := 5 * time.Second
+		if until := time.Until(d.nextCycle); until > 0 && until < wait {
+			wait = until
+		}
 		select {
 		case <-ctx.Done():
-		case <-time.After(5 * time.Second):
+		case <-time.After(wait):
 		}
 	}
 	return nil
@@ -168,13 +174,14 @@ func (d *Desk) Cycle(ctx context.Context) error {
 	if err := d.refreshPremium(ctx); err != nil {
 		return fmt.Errorf("premium index: %w", err)
 	}
+	// Rules run first, on the current scanner ranking, so entries are not delayed by a scanner refresh.
+	d.runRules(ctx, now, true)
 	if d.scannerDue() && d.C.Scanner.Enabled {
 		if err := d.scan(ctx); err != nil {
 			d.S.Scanner.LastError = err.Error()
 			d.logf("scanner error: %v", err)
 		}
 	}
-	d.runRules(ctx, now, true)
 	syms, src := d.requestSymbols(now)
 	data := map[string]*symData{}
 	for _, s := range syms {
