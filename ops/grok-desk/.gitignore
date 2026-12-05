@@ -35,3 +35,4 @@ ui-bin/
 ui-static/
 *.parquet
 *.csv
+ui-v2-static/
