@@ -1,0 +1,23 @@
+{
+  "name": "Paper Futures Desk",
+  "short_name": "Desks",
+  "description": "Read-only view of the paper futures desks racing from 1,000 to 2,000 USDT.",
+  "id": "/grokdesk/all",
+  "start_url": "/grokdesk/all",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "any",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "categories": ["finance"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Overview", "url": "/grokdesk/all" },
+    { "name": "Versions", "url": "/grokdesk/versions" }
+  ]
+}

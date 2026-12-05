@@ -37,6 +37,52 @@ def registry():
         return [{"id": "main", "label": "Main desk", "config": "desk.json", "port": 8088, "versions": None}]
 
 
+STATE = os.path.join(HERE, "state")  # git-ignored (**/state/)
+SAMPLE_MS = 5 * 60 * 1000
+
+
+def downsample(pts, n=300):
+    if len(pts) <= n + 1:
+        return pts
+    step = len(pts) / n
+    return [pts[int(i * step)] for i in range(n)] + [pts[-1]]
+
+
+def mtm_merge(did, curve, eq, started_ms=0):
+    """Persist a rolling mark-to-market sample (t, equity) per desk and merge it into the desk's equity_curve.
+    started_ms is the desk's original start (not the current version), so older samples are kept."""
+    try:
+        os.makedirs(STATE, exist_ok=True)
+        fp = os.path.join(STATE, f"mtm-{did}.json")
+        try:
+            S = json.load(open(fp))
+        except Exception:
+            S = []
+        now = int(time.time() * 1000)
+        if isinstance(eq, (int, float)) and (not S or now - S[-1]["t"] >= SAMPLE_MS):
+            S.append({"t": now, "equity": round(eq, 4)})
+            S = S[-3000:]
+            json.dump(S, open(fp + ".tmp", "w")); os.replace(fp + ".tmp", fp)
+        seen, out = set(), []
+        for p in sorted([x for x in curve + S if isinstance(x.get("t"), (int, float)) and isinstance(x.get("equity"), (int, float)) and x["t"] >= (started_ms or 0)], key=lambda x: x["t"]):
+            if p["t"] in seen:
+                continue
+            seen.add(p["t"]); out.append(p)
+        return out or curve
+    except Exception:
+        return curve
+
+
+def realized_curve(trades, start_eq, started_ms):
+    """Realized-only equity: start equity plus cumulative net PnL of closed trades (one point per close)."""
+    out = [{"t": started_ms, "equity": round(start_eq, 4)}] if started_ms else []
+    run = start_eq
+    for t in trades:
+        run += t.get("net_pnl", 0)
+        out.append({"t": t.get("close_time"), "equity": round(run, 4)})
+    return downsample(out)
+
+
 def desk_snapshot(e):
     """Trimmed snapshot of one desk (its read-only UI server) + its numbered versions, for /grokdesk/all."""
     try:
@@ -64,24 +110,31 @@ def desk_snapshot(e):
         cur = {"n": 1, "name": (cfg.get("rules") or {}).get("name", e["id"]), "started_ms": (curve[0].get("t") if curve else None) or (trades[0]["open_time"] if trades else None),
                "start_equity": acct.get("initial_equity") or 1000.0, "note": "no versioning on this desk (single run)"}
     st = cur.get("started_ms") or 0
-    trades = [t for t in trades if t.get("close_time", 0) >= st]
-    curve = [p for p in curve if (p.get("t") or 0) >= st] or curve[-1:]
-    if len(curve) > 300:
-        step = len(curve) / 300
-        curve = [curve[int(i * step)] for i in range(300)] + [curve[-1]]
+    init = acct.get("initial_equity") or 1000.0
+    # Full-run start (v1 / first curve point), not the current version. Charts are "% vs 1,000 start".
+    desk_start = (vs[0].get("started_ms") if vs else None) or (curve[0].get("t") if curve else None) or (trades[0].get("open_time") if trades else None)
+    # Version stats stay scoped to the current version; curves and the trade tape stay the full run.
+    vtrades = [t for t in trades if t.get("close_time", 0) >= st]
+    if e.get("self_served"):
+        # pdesk curves only get a point when a trade closes (plus the live point), so sample mark-to-market equity here every 5 min
+        curve = mtm_merge(e["id"], curve, acct.get("equity"), desk_start or 0)
+    if desk_start and (not curve or (curve[0].get("t") or 0) > desk_start):
+        curve = [{"t": desk_start, "equity": round(init, 4)}] + list(curve)
+    curve = downsample(curve)
     eq = acct.get("equity")
     if isinstance(eq, (int, float)) and cur.get("start_equity"):
         cur["equity"] = eq; cur["net_pnl"] = round(eq - cur["start_equity"], 2)
         cur["net_pnl_pct"] = round(100 * (eq / cur["start_equity"] - 1), 2)
         cur["progress_to_2x_pct"] = round(100 * (eq / cur["start_equity"] - 1), 1)
-    eqs = [cur.get("start_equity") or 1000.0]
-    for t in trades:
+    eqs = [cur.get("start_equity") or init]
+    for t in vtrades:
         eqs.append(eqs[-1] + t.get("net_pnl", 0))
     pk, mdd = eqs[0], 0.0
     for x in eqs + [p.get("equity") for p in curve if isinstance(p.get("equity"), (int, float))]:
         pk = max(pk, x); mdd = max(mdd, 1 - x / pk)
-    wins = sum(1 for t in trades if t.get("net_pnl", 0) > 0)
-    cur.update(trades=len(trades), win_rate_pct=round(100 * wins / len(trades), 1) if trades else None, max_drawdown_pct=round(100 * mdd, 2))
+    rcurve = realized_curve(trades, init, desk_start or (curve[0].get("t") if curve else None))
+    wins = sum(1 for t in vtrades if t.get("net_pnl", 0) > 0)
+    cur.update(trades=len(vtrades), win_rate_pct=round(100 * wins / len(vtrades), 1) if vtrades else None, max_drawdown_pct=round(100 * mdd, 2))
     past = []
     for v in reversed(vs[:-1]):
         v = dict(v)
@@ -94,7 +147,7 @@ def desk_snapshot(e):
     return {"id": e["id"], "label": e.get("label", e["id"]), "color": e.get("color"), "desk": o.get("desk"), "generated_at": o.get("generated_at"),
             "strategy": rules.get("name"), "legs": [l.get("name") for l in rules.get("legs") or []],
             "account": acct, "status": o.get("status"), "positions": o.get("positions") or [], "trades": trades[-100:], "closed_trades_version": len(trades),
-            "equity_curve": curve, "version": cur, "versions": past}
+            "equity_curve": curve, "realized_curve": rcurve, "version": cur, "versions": past}
 
 
 def push(body):
