@@ -11,6 +11,7 @@ import argparse, urllib.error, datetime as dt, hashlib, json, math, os, shutil, 
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import strats
+import feedc   # AT-14: local websocket cache (pdesk/feed.py), REST is the fallback
 
 BASE = "https://www.binance.com/fapi/v1/"
 FEE, SLIP = 0.0004, 0.0008
@@ -22,15 +23,17 @@ def iso(ms=None): return dt.datetime.fromtimestamp((ms or now_ms()) / 1000, dt.t
 
 BAN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "binance_ban.json")
 class BanError(Exception): pass
+REST_N = [0]   # AT-14: Binance REST calls made by this process (logged per cycle)
 def ban_until():
     try: return int(json.load(open(BAN_FILE)).get("until", 0))
     except Exception: return 0
-def get(path, **q):
+def get(path, _once=0, **q):
     """Binance public GET. On 418/429 it records the ban/back-off in BAN_FILE and every pdesk desk stops calling
     Binance until then (requests during a ban extend it)."""
     if ban_until() > now_ms(): raise BanError(f"binance banned/backing off until {iso(ban_until())}")
+    REST_N[0] += 1
     url = BASE + path + ("?" + urllib.parse.urlencode(q) if q else "")
-    for a in range(3):
+    for a in range(1 if _once else 3):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "pdesk-paper/1.0"})
             with urllib.request.urlopen(req, timeout=15) as r:
@@ -41,19 +44,58 @@ def get(path, **q):
                 import re
                 m = re.search(r"banned until (\d+)", body)
                 if m: until = int(m.group(1)) + 60_000
-                json.dump({"until": until, "code": e.code, "at": iso(), "body": body[:200]}, open(BAN_FILE, "w"))
+                if until > ban_until():   # only ever extend the shared ban file (the Go desks read it too)
+                    json.dump({"until": until, "code": e.code, "at": iso(), "body": body[:200], "by": "pdesk"}, open(BAN_FILE + ".tmp", "w")); os.replace(BAN_FILE + ".tmp", BAN_FILE)
                 raise BanError(f"binance {e.code}, pausing until {iso(until)}")
             if a == 2: raise
             time.sleep(1 + 2 * a)
         except Exception:
             if a == 2: raise
             time.sleep(1 + 2 * a)
+
+# ---- tradable universe guard (AT-20): only TRADING USDT-M perpetuals on Binance may be traded, whatever source supplies data ----
+# Gate.io lists coins Binance does not (BVOL, MNT ...) at different prices; during the Dec 5 2026 Binance ban the Go desks traded them.
+# List = Binance exchangeInfo cached in pdesk/binance_universe.json (shared with the Go desks), refreshed at most daily with ONE non-retried call
+# (418/429 are final and recorded in the ban file); a failed refresh keeps the last cached copy; with no list the Gate path fails closed.
+UNI_FILE = os.environ.get("PDESK_UNIVERSE_FILE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "binance_universe.json")
+UNI_MAX_AGE_MS, UNI_MIN_RETRY_MS = 24 * 3_600_000, 600_000
+_UNI = {"set": None, "mtime": None, "size": None, "fetched": 0, "last_try": 0}
+def universe_set():
+    """Cached set of tradable symbols, or None when there is no usable list."""
+    try:
+        st = os.stat(UNI_FILE)
+        if _UNI["set"] is not None and (st.st_mtime, st.st_size) == (_UNI["mtime"], _UNI["size"]): return _UNI["set"]
+        d = json.load(open(UNI_FILE)); syms = d.get("symbols") or []
+        if not syms: return _UNI["set"]
+        _UNI.update(set=set(syms), mtime=st.st_mtime, size=st.st_size, fetched=int(d.get("fetched_ms", 0)))
+    except Exception: pass          # missing/corrupt file: keep whatever good copy is in memory
+    return _UNI["set"]
+def in_universe(sym):
+    """Strict (Gate path): no list -> nothing is tradable."""
+    u = universe_set(); return u is not None and sym in u
+def parse_exchange_info(info):
+    return sorted(x["symbol"] for x in info.get("symbols", []) if x.get("status") == "TRADING" and x.get("quoteAsset") == "USDT"
+                  and x.get("contractType") in ("PERPETUAL", "TRADIFI_PERPETUAL") and "_" not in x["symbol"])
+def refresh_universe(getter=None):
+    """Refresh the cached list when missing or >24h old. One attempt; returns True if a new list was written."""
+    universe_set()
+    if _UNI["set"] is not None and now_ms() - _UNI["fetched"] < UNI_MAX_AGE_MS: return False
+    if now_ms() - _UNI["last_try"] < UNI_MIN_RETRY_MS: return False
+    _UNI["last_try"] = now_ms()
+    try:
+        syms = parse_exchange_info((getter or (lambda: get("exchangeInfo", _once=1)))())
+        if len(syms) < 50: return False
+        tmp = UNI_FILE + ".tmp"
+        with open(tmp, "w") as f: json.dump(dict(fetched_ms=now_ms(), source=BASE + "exchangeInfo", filter="contractType in (PERPETUAL,TRADIFI_PERPETUAL), status=TRADING, quoteAsset=USDT", symbols=syms), f)
+        os.replace(tmp, UNI_FILE); universe_set(); return True
+    except Exception: return False     # BanError, network, parse: keep the cached copy
 GATE = "https://api.gateio.ws/api/v4/futures/usdt/"
 def gget(path):
     with urllib.request.urlopen(urllib.request.Request(GATE + path, headers={"User-Agent": "pdesk-paper/1.0"}), timeout=15) as r:
         return json.loads(r.read())
 def gate_1m(sym, limit):
     """Fallback 1m candles from Gate.io USDT futures (only used to manage open paper positions during a Binance ban)."""
+    if not in_universe(sym): raise ValueError(f"{sym} is not a TRADING USDT-M perpetual on Binance (universe guard)")
     c = sym[:-4] + "_USDT"
     url = f"https://api.gateio.ws/api/v4/futures/usdt/candlesticks?contract={c}&interval=1m&limit={min(limit, 500)}"
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "pdesk-paper/1.0"}), timeout=15) as r:
@@ -101,6 +143,7 @@ class Desk:
     # ---------- versions (like hf/version.py) ----------
     def cfg_hash(self):
         c = dict(self.cfg); c.pop("note", None)
+        for k in ("meta_score", "kcache", "start_delay_s"): c.pop(k, None)     # AT-21: logging / data-sharing / timing switches are not a strategy change (no new version)
         return hashlib.sha1(json.dumps(c, sort_keys=True).encode()).hexdigest()[:12]
     def versions(self): return json.load(open(self.vpath)) if os.path.exists(self.vpath) else {"versions": []}
     def vstats(self, trades, start_eq):
@@ -136,6 +179,7 @@ class Desk:
 
     # ---------- market ----------
     def universe(self):
+        refresh_universe()
         try: return self._universe_binance()
         except BanError:
             self.source = "gate"; return self._universe_gate()
@@ -146,7 +190,7 @@ class Desk:
             s = t["contract"].replace("_", "")
             try: last, hi, lo, qv, ch = float(t["last"]), float(t["high_24h"]), float(t["low_24h"]), 3 * float(t["volume_24h_quote"]), float(t["change_percentage"])
             except Exception: continue
-            if not s.endswith("USDT") or s in excl or last <= 0 or lo <= 0 or qv < 1e7: continue
+            if not s.endswith("USDT") or s in excl or last <= 0 or lo <= 0 or qv < 1e7 or not in_universe(s): continue   # AT-20: Binance-listed only (fails closed with no list)
             self.L["marks"][s] = float(t.get("mark_price") or last)
             sc = 0.5 * (hi - lo) / lo * 100 + 0.3 * abs(ch) + 3 * math.log10(qv / 1e6) if u.get("rank", "hot") == "hot" else qv
             rows.append((sc, s))
@@ -155,13 +199,16 @@ class Desk:
     def _universe_binance(self):
         self.source = "binance"
         u = self.cfg["universe"]; excl = STABLE | set(u.get("exclude", [])) | set(strats.TRADFI)
-        ticks = get("ticker/24hr"); prem = {p["symbol"]: p for p in get("premiumIndex")}
-        rows = []
+        fd = feedc.tickers() if self.cfg.get("feed", True) and ban_until() <= now_ms() else None
+        if fd: ticks = [dict(v, symbol=k) for k, v in fd[0].items()]; prem = fd[1]; self.uni_src = "feed"     # AT-14: websocket tickers, no REST
+        else: ticks = get("ticker/24hr"); prem = {p["symbol"]: p for p in get("premiumIndex")}; self.uni_src = "rest"
+        rows = []; _U = universe_set(); self.last_ticks = ticks      # AT-21: kept for the logging-only ML score's breadth features (no extra call)
         for t in ticks:
             s = t["symbol"]
             try: last, hi, lo, qv, ch = float(t["lastPrice"]), float(t["highPrice"]), float(t["lowPrice"]), float(t["quoteVolume"]), float(t["priceChangePercent"])
             except Exception: continue
             if not s.endswith("USDT") or s in excl or s not in prem or last <= 0 or lo <= 0 or qv < 1e7: continue
+            if _U is not None and s not in _U: continue     # AT-20: only TRADING perps from exchangeInfo
             if u.get("rank", "hot") == "hot": sc = 0.5 * (hi - lo) / lo * 100 + 0.3 * abs(ch) + 3 * math.log10(qv / 1e6)
             else: sc = qv
             rows.append((sc, s))
@@ -176,17 +223,90 @@ class Desk:
             k = gget(f"candlesticks?contract={sym[:-4]}_USDT&interval={interval}&limit={limit}")
             a = np.array([[int(x["t"]) * 1000, float(x["o"]), float(x["h"]), float(x["l"]), float(x["c"]), float(x.get("sum") or 0)] for x in k])
         else:
+            kc = self.cfg.get("kcache") and interval == "15m" and limit == 499 and self._kc_read(sym)       # AT-21: shared 15m cache (opt-in), same bar only
+            if kc is not None and kc is not False: return kc
             k = get("klines", symbol=sym, interval=interval, limit=limit)
             a = np.array([[float(x[0]), float(x[1]), float(x[2]), float(x[3]), float(x[4]), float(x[7])] for x in k])
         if not len(a): return a
         closed = a[:, 0] + (M15 if interval == "15m" else 60_000) <= now_ms()
-        return a[closed]
+        a = a[closed]
+        if self.cfg.get("kcache") and interval == "15m" and limit == 499 and getattr(self, "source", "binance") != "gate" and len(a): self._kc_write(sym, a)
+        return a
+    def _kc_path(self, sym): return os.path.join(os.path.dirname(os.path.abspath(__file__)), "mlcache", f"k15_{sym}.json")
+    def _kc_read(self, sym):
+        """AT-21: closed 15m bars another desk just fetched for the same latest bar (no REST). None when absent/stale."""
+        try:
+            d = json.load(open(self._kc_path(sym))); a = np.array(d["rows"], dtype=float)
+            if len(a) >= 400 and int(a[-1, 0]) == (now_ms() // M15) * M15 - M15 and a[-1, 0] + M15 <= now_ms(): return a
+        except Exception: pass
+        return None
+    def _kc_write(self, sym, a):
+        try:
+            p = self._kc_path(sym); os.makedirs(os.path.dirname(p), exist_ok=True); tmp = p + f".tmp{os.getpid()}"
+            json.dump(dict(at=now_ms(), rows=a.tolist()), open(tmp, "w")); os.replace(tmp, p)
+        except Exception: pass
+
+    # ---------- AT-19: BTC 7-day trend sizing (config-driven, off unless desk.json has "btc_trend_size") ----------
+    def btc_trend(self):
+        """BTC return over `lookback_h` hours (default 168 = 7d) at the last CLOSED hour, from 1h klines, cached per hour (<= 1 REST call/hour).
+        Same definition as research/overhaul/at19/feat.py (close of last closed hour / close lookback_h hours earlier - 1). Returns dict or None."""
+        bt = self.cfg.get("btc_trend_size")
+        if not bt: return None
+        lb = int(bt.get("lookback_h", 168)); H = 3_600_000; t = now_ms(); hc = (t // H) * H     # hc = open time of the current (forming) hour
+        c = getattr(self, "_btc_tr", None)
+        if c and c["hc"] == hc and c.get("last_open") == hc - H: return c
+        try:
+            if getattr(self, "source", "binance") == "gate" or ban_until() > t:
+                k = gget(f"candlesticks?contract=BTC_USDT&interval=1h&limit={lb + 4}")
+                rows = [(int(x["t"]) * 1000, float(x["c"])) for x in k]; src = "gate"
+            else:
+                k = get("klines", symbol="BTCUSDT", interval="1h", limit=lb + 4)
+                rows = [(int(x[0]), float(x[4])) for x in k]; src = "binance"
+            rows = [r for r in rows if r[0] + H <= t]
+            if len(rows) <= lb: raise ValueError(f"only {len(rows)} closed BTC 1h bars")
+            r = rows[-1][1] / rows[-1 - lb][1] - 1
+            self._btc_tr = dict(hc=hc, last_open=rows[-1][0], r=r, src=src, at=iso())
+        except Exception as e:
+            self.log(f"btc_trend error {e}")
+            old = getattr(self, "_btc_tr", None)
+            if old and t - old["hc"] < 3 * H: return dict(old, stale=True)          # keep the last value for up to 3h
+            return None                                                              # unknown -> neutral size (x1) and logged as such
+        return self._btc_tr
+    def apply_btc_trend(self, sigs):
+        bt = self.cfg.get("btc_trend_size")
+        if not bt or not sigs: return None
+        tr = self.btc_trend()
+        for s in sigs:
+            if tr is None: m = 1.0
+            else: m = float(bt.get("hi", 1.5)) if tr["r"] > float(bt.get("thr", 0.0)) else float(bt.get("lo", 0.5))
+            s["risk_mult"] = float(s.get("risk_mult", 1.0)) * m
+            s["meta"] = dict(s.get("meta") or {}, btc_ret_7d=(round(tr["r"], 5) if tr else None), btc_mult=m, btc_src=(tr["src"] if tr else None), btc_bar_open=(tr["last_open"] if tr else None))
+        return dict(btc_ret_7d=(round(tr["r"], 5) if tr else None), btc_mult=(s["meta"]["btc_mult"] if sigs else None))
+
+    # ---------- trading ----------
+    # ---------- AT-21: equity-curve risk rules (config-driven; off unless desk.json has "risk_rules"; same definitions as the AT-15 simulator) ----------
+    # "risk_rules": {"throttle": [{"dd": 0.30, "mult": 0.5}, ...], "anti_martingale": {"mult": 1.5, "tol": 0.02}}.
+    # Drawdown and peak are measured on REALIZED equity (ledger_equity = initial + realized), like the sim: the largest tier whose dd threshold is reached
+    # applies (tiers sorted high->low, first hit wins); anti-martingale multiplies size when realized equity is within `tol` of its realized peak.
+    def risk_rules_mult(self):
+        rr = self.cfg.get("risk_rules")
+        if not rr: return 1.0, None
+        L = self.L; eq = self.ledger_equity(); pk = max(float(L.get("peak_real", L["initial_equity"])), eq); L["peak_real"] = pk
+        dd = 1 - eq / pk if pk > 0 else 0.0; m = 1.0; tier = None
+        for t in sorted(rr.get("throttle", []), key=lambda x: -float(x["dd"])):
+            if dd >= float(t["dd"]): m *= float(t["mult"]); tier = float(t["dd"]); break
+        am = rr.get("anti_martingale"); amm = 1.0
+        if am and eq >= pk * (1 - float(am.get("tol", 0.02))): amm = float(am["mult"]); m *= amm
+        return m, dict(rr_mult=round(m, 4), rr_dd_real=round(dd, 5), rr_tier=tier, rr_am=amm)
 
     # ---------- trading ----------
     def open_pos(self, sym, sig, price, reason):
         L = self.L; eq = self.equity(); c = self.cfg
+        U = universe_set()
+        if U is not None and sym not in U: self.log(f"REJECT entry {sym}: not a TRADING USDT-M perpetual on Binance (universe guard)"); return None
         sl = float(sig["sl_pct"]); d = sig["side"]
-        risk = float(c["risk_pct"]) / 100
+        rrm, rri = self.risk_rules_mult()          # AT-21: 1.0 / None unless desk.json has risk_rules
+        risk = float(c["risk_pct"]) / 100 * float(sig.get("risk_mult", 1.0)) * rrm   # AT-1: per-signal risk multiplier (desk8 stretch sizing)
         notional = min(eq * risk / sl, eq * float(c.get("max_notional_x", 5)))
         lev = max(1, min(int(c.get("max_leverage", 20)), int(0.6 / sl)))
         mg = notional / lev
@@ -199,10 +319,10 @@ class Desk:
                  trail_act=sig.get("trail_act_pct"), trail_dist=sig.get("trail_dist_pct"), open_time=now_ms(),
                  max_hold_ms=int(sig.get("hold_mins", 1440) * 60_000), fee_in=fee, funding=0.0, reason=reason, exit_rule=sig.get("exit_rule"),
                  last_1m=(now_ms() // 60_000) * 60_000, next_funding=int(self.prem.get(sym, {}).get("nextFundingTime", 0) or 0),
-                 liquidation=e * (1 - d * (1 / lev - 0.005)))
+                 liquidation=e * (1 - d * (1 / lev - 0.005)), meta=(dict(sig.get("meta") or {}, **rri) if rri else sig.get("meta")))
         L["next_id"] += 1; L["positions"].append(p); L["fees"] += fee
-        self.log(f"OPEN #{p['id']} {p['side']} {sym} @ {e:.6g} notional {notional:.1f} lev {lev} sl {100*sl:.2f}% tp {('%.2f%%' % (100*tp)) if tp else '-'} | {reason}")
-        self.jlog("trades.jsonl", dict(ev="open", at=iso(), **{k: p[k] for k in ("id", "symbol", "side", "entry", "notional", "stop", "take", "reason")}))
+        self.log(f"OPEN #{p['id']} {p['side']} {sym} @ {e:.6g} notional {notional:.1f} lev {lev} sl {100*sl:.2f}% tp {('%.2f%%' % (100*tp)) if tp else '-'} risk_mult {sig.get('risk_mult', 1.0):g}" + (f" rr_mult {rri['rr_mult']:g} (dd {100*rri['rr_dd_real']:.1f}%)" if rri else "") + f" | {reason}")
+        self.jlog("trades.jsonl", dict(ev="open", at=iso(), **{k: p.get(k) for k in ("id", "symbol", "side", "entry", "notional", "stop", "take", "reason", "meta")}))
         return p
     def close_pos(self, p, px, why, slip=True):
         L = self.L; d = p["dir"]; x = px * (1 - d * SLIP) if slip else px
@@ -212,19 +332,45 @@ class Desk:
         L["realized"] -= p["fee_in"]; L["fees"] += fee
         t = dict(id=p["id"], symbol=p["symbol"], side=p["side"], qty=p["qty"], entry=p["entry"], exit=x, open_time=p["open_time"], close_time=now_ms(),
                  net_pnl=net, fees=p["fee_in"] + fee, funding=p["funding"], reason=why, entry_reason=p["reason"], notional=p["notional"], leverage=p["leverage"],
-                 r_multiple=round(net / (p["notional"] * p["sl_pct"]), 3) if p["sl_pct"] else None)
+                 r_multiple=round(net / (p["notional"] * p["sl_pct"]), 3) if p["sl_pct"] else None, meta=p.get("meta"))
         L["trades"].append(t); L["positions"] = [q for q in L["positions"] if q["id"] != p["id"]]
+        if self.cfg.get("loss_cooldown_mins") and net < 0:     # AT-26: per-coin cooldown after a losing trade (opt-in; matches the r8 backtest: blocked while signal bar close <= exit bar close + N min)
+            ex15 = -(-t["close_time"] // 900_000) * 900_000
+            L.setdefault("cooldown", {})[p["symbol"]] = ex15 + int(float(self.cfg["loss_cooldown_mins"]) * 60_000)
         self.log(f"CLOSE #{p['id']} {p['side']} {p['symbol']} @ {x:.6g} {why} net {net:+.2f}")
         self.jlog("trades.jsonl", dict(ev="close", at=iso(), **t))
         e = self.equity(); L["peak"] = max(L["peak"], e)
+        if self.cfg.get("risk_rules"): L["peak_real"] = max(float(L.get("peak_real", L["initial_equity"])), self.ledger_equity())     # AT-21
         L["curve"].append({"t": now_ms(), "equity": round(e, 4)}); L["curve"] = L["curve"][-5000:]
+    def markout_non_binance(self):
+        """AT-20: close (reason non_binance_markout) any open position whose symbol is not a TRADING USDT-M perp on Binance, at the Binance mark
+        if it has one, else the Gate mark, else the last held mark; flagged in state/ledger_notes.jsonl. History is never edited. No list -> no-op."""
+        U = universe_set()
+        if U is None: return
+        for p in list(self.L["positions"]):
+            if p["symbol"] in U: continue
+            px, src = None, None
+            try: px, src = float(get("premiumIndex", _once=1, symbol=p["symbol"])["markPrice"]), "binance_mark"
+            except Exception: pass
+            if not px:
+                try: g = gget(f"tickers?contract={p['symbol'][:-4]}_USDT")[0]; px, src = float(g.get("mark_price") or g["last"]), "gate_mark"
+                except Exception: pass
+            if not px: px, src = self.L["marks"].get(p["symbol"]) or p["entry"], "last_held_mark"
+            self.log(f"WARN {p['symbol']} is not a TRADING USDT-M perp on Binance: marking out at {px:.6g} ({src})")
+            n0 = len(self.L["trades"]); self.close_pos(p, px, "non_binance_markout")
+            note = dict(at=iso(), symbol=p["symbol"], side=p["side"], entry=p["entry"], exit_mid=px, price_source=src, net_pnl=(self.L["trades"][-1]["net_pnl"] if len(self.L["trades"]) > n0 else None),
+                        note="opened on a non-Binance symbol during a Binance ban (Gate fallback); marked out by the universe guard")
+            with open(os.path.join(self.d, "state", "ledger_notes.jsonl"), "a") as f: f.write(json.dumps(note) + "\n")
+            self.save()
     def manage(self):
         """Every minute: stops/targets/trailing on closed 1m bars (stop first), max hold, funding."""
         L = self.L; t = now_ms()
+        self.markout_non_binance()
         for p in list(L["positions"]):
             lim = min(1000, max(3, (t - p["last_1m"]) // 60_000 + 2))
             try:
-                k = get("klines", symbol=p["symbol"], interval="1m", limit=lim)
+                k = feedc.klines_after(p["symbol"], p["last_1m"]) if self.cfg.get("feed", True) and getattr(self, "source", "binance") != "gate" and ban_until() <= t else None   # AT-14
+                if k is None: k = get("klines", symbol=p["symbol"], interval="1m", limit=lim)
             except BanError:
                 try: k = gate_1m(p["symbol"], lim)
                 except Exception as e: self.log(f"manage {p['symbol']} gate fallback error {e}"); continue
@@ -276,6 +422,29 @@ class Desk:
         if not L["killed"] and e <= L["peak"] * (1 - float(self.cfg.get("kill_drawdown_pct", 60)) / 100):
             L["killed"] = True; L["kill_reason"] = f"drawdown kill at {e:.2f} (peak {L['peak']:.2f})"; self.log(L["kill_reason"] + ", flattening")
             for p in list(L["positions"]): self.close_pos(p, L["marks"].get(p["symbol"], p["entry"]), "kill_flatten")
+    def score_signals(self, sigs, opened_pos, bar_close, info):
+        """AT-21: LOGGING ONLY. Adds the AT-18 cheap-ridge score (pdesk/mlscore.py) to every signal's meta, to the open position's meta (so it lands on the
+        trade) and to logs/ml_scores.jsonl. Entries were already made, so it cannot change sizing, filtering or entry timing; any failure => ml_score null."""
+        cfg = self.cfg["meta_score"]; t0 = time.time(); budget = float(cfg.get("budget_s", 90))
+        try:
+            if getattr(self, "_mls", None) is None:
+                import mlscore; self._mls = mlscore.Scorer(cfg.get("model", mlscore.DEF_MODEL), cfg.get("scorer", mlscore.DEF_SCORER))
+        except Exception as e:
+            self.log(f"meta_score unavailable: {type(e).__name__} {e}"); return
+        self.save()          # persist the new positions before the (rate-limited) data fetches
+        for k, s in enumerate(sigs):
+            try:
+                if getattr(self, "source", "binance") == "gate" or ban_until() > now_ms(): res = dict(ml_score=None, ml_status="missing:binance_unavailable", ml_model=self._mls.name, ml_feats=None)
+                elif time.time() - t0 > budget: res = dict(ml_score=None, ml_status="missing:time_budget", ml_model=self._mls.name, ml_feats=None)
+                else: res = self._mls.live(get, s["symbol"], s["side"], s["sl_pct"], s.get("vr", float("nan")), bar_close, self.prem, getattr(self, "last_ticks", None))
+            except Exception as e: res = dict(ml_score=None, ml_status=f"error:{type(e).__name__}", ml_model=getattr(self._mls, "name", None), ml_feats=None)
+            feats = res.pop("ml_feats", None); tms = res.pop("ml_t_ms", None)
+            s["meta"] = dict(s.get("meta") or {}, **res)
+            p = opened_pos.get(s["symbol"])
+            if p is not None: p["meta"] = dict(p.get("meta") or {}, **res)
+            if k < len(info.get("signals", [])): info["signals"][k]["ml_score"] = res.get("ml_score"); info["signals"][k]["ml_status"] = res.get("ml_status")
+            self.jlog("ml_scores.jsonl", dict(at=iso(), bar_close=iso(bar_close), symbol=s["symbol"], side=s["side"], opened=p is not None, t_ms=tms, **res, feats=feats))
+            self.log(f"ML score {s['symbol']} {res.get('ml_score')} ({res.get('ml_status')})" + (f" tercile-mult {res.get('ml_mult_suggested')} keep {res.get('ml_would_keep')}" if res.get("ml_score") is not None else ""))
     def cycle(self, bar_close):
         L = self.L; t = now_ms(); late = (t - bar_close) / 1000
         info = dict(at=iso(), bar_close=iso(bar_close), late_s=round(late, 1))
@@ -287,7 +456,7 @@ class Desk:
                 prev = json.load(open(pp)) if os.path.exists(pp) else {}
             if getattr(self, "source", "binance") == "gate" and getattr(self.strategy, "BINANCE_ONLY", False):
                 raise BanError("strategy needs Binance data; Binance banned")
-            ctx0 = dict(bar_close=bar_close, top=top, prem=self.prem, prev_prem=prev, get=get, cfg=self.cfg["strategy"].get("params", {}))
+            ctx0 = dict(bar_close=bar_close, top=top, prem=self.prem, prev_prem=prev, get=get, cfg=self.cfg["strategy"].get("params", {}), dir=self.d, in_universe=in_universe)
             want = self.strategy.needs(ctx0) if hasattr(self.strategy, "needs") else top
             need = set(want) | {p["symbol"] for p in L["positions"]} | set(self.strategy.EXTRA)
             data = {}
@@ -304,8 +473,10 @@ class Desk:
                     if self.strategy.exit_now(p, data[p["symbol"]], ctx):
                         self.close_pos(p, float(data[p["symbol"]][-1, 4]), "signal_exit")
             sigs = self.strategy.signals(ctx)
-            info.update(universe=top, signals=[dict(symbol=s["symbol"], side=s["side"], reason=s["reason"]) for s in sigs])
-            opened = []
+            bti = self.apply_btc_trend(sigs)   # AT-19: no-op unless desk.json has btc_trend_size
+            info.update(universe=top, signals=[dict(symbol=s["symbol"], side=s["side"], reason=s["reason"], **({"risk_mult": s["risk_mult"]} if "risk_mult" in s else {})) for s in sigs])
+            if bti: info.update(btc_trend=bti)
+            opened = []; opened_pos = {}
             killed = L["killed"] or os.path.exists(self.kill_path)
             if late > float(self.cfg.get("stale_secs", 330)): info["skipped"] = "stale"
             elif killed: info["skipped"] = "killed"
@@ -314,14 +485,17 @@ class Desk:
                 for s in sorted(sigs, key=lambda x: -x.get("rank_key", 0)):
                     if len(L["positions"]) >= int(self.cfg.get("max_positions", 6)): break
                     if any(p["symbol"] == s["symbol"] for p in L["positions"]): continue
+                    if self.cfg.get("loss_cooldown_mins") and bar_close <= int(L.get("cooldown", {}).get(s["symbol"], 0)):     # AT-26
+                        s["skipped"] = "loss_cooldown"; self.log(f"SKIP {s['symbol']}: loss cooldown until {iso(L['cooldown'][s['symbol']])}"); continue
                     px = L["marks"].get(s["symbol"]) or float(data[s["symbol"]][-1, 4])
                     try:
                         if self.source == "gate": px = float(gget(f"tickers?contract={s['symbol'][:-4]}_USDT")[0]["last"])
-                        else: px = float(get("ticker/price", symbol=s["symbol"])["price"])
+                        else: px = (self.cfg.get("feed", True) and feedc.price(s["symbol"])) or float(get("ticker/price", symbol=s["symbol"])["price"])   # AT-14
                     except Exception: pass
                     p = self.open_pos(s["symbol"], s, px, s["reason"])
-                    if p: opened.append(s["symbol"])
+                    if p: opened.append(s["symbol"]); opened_pos[s["symbol"]] = p
             info["opened"] = opened
+            if sigs and self.cfg.get("meta_score") is not None: self.score_signals(sigs, opened_pos, bar_close, info)     # AT-21: logging only, after entries, never changes sizing/filtering
             self.prev_prem = {k: dict(nextFundingTime=v.get("nextFundingTime"), lastFundingRate=v.get("lastFundingRate")) for k, v in self.prem.items()}
             json.dump(self.prev_prem, open(os.path.join(self.d, "state", "prem_prev.json"), "w"))
         except BanError as e:
@@ -388,7 +562,7 @@ class Desk:
         while True:
             try:
                 t = now_ms(); bc = (t // M15) * M15
-                if (self.L["last_bar"] or 0) < bc and t - bc >= 4000:
+                if (self.L["last_bar"] or 0) < bc and t - bc >= int(self.cfg.get("start_delay_s", 4)) * 1000:
                     self.manage(); self.cycle(bc); self.save(); self.snapshot()
                 if t - last_manage >= 60_000 or (t % 60_000) < 2500 and t - last_manage > 30_000:
                     if self.L["positions"]: self.manage()
@@ -396,7 +570,8 @@ class Desk:
                     last_manage = t
                     try:
                         if self.L["positions"] and ban_until() <= now_ms():
-                            pi = {p["symbol"]: p for p in get("premiumIndex")}
+                            fd = feedc.tickers() if self.cfg.get("feed", True) else None   # AT-14: marks from the markPrice stream
+                            pi = fd[1] if fd else {p["symbol"]: p for p in get("premiumIndex")}
                             for p in self.L["positions"]:
                                 if p["symbol"] in pi: self.L["marks"][p["symbol"]] = float(pi[p["symbol"]]["markPrice"])
                         elif self.L["positions"]:

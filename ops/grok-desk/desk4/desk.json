@@ -1,18 +1,39 @@
 {
- "name": "grok-desk4",
- "title": "Desk 4: cascade fade (r8)",
- "summary": "Fades 30-minute liquidation-cascade moves: on the hot top-10 coins, when the last two 15m bars moved >= 5 ATR on >= 4x volume, enter the other way. Stop 3 ATR, target 2R, max hold 4h. Backtest (r8, 0.24% RT + funding): Apr-Jun +0.05R/trade, Jul-Nov +0.04R/trade, ~1.6 trades/day.",
- "paper_only": true,
- "initial_equity": 1000,
- "port": 8091,
- "universe": {"rank": "hot", "top_n": 10},
- "strategy": {"kind": "vel_fade", "params": {"k": 5, "v": 4, "ksl": 3, "rr": 2, "hold_mins": 240, "min_bars": 220}},
- "rules": {"name": "r8_cascade_fade_v1", "legs": [{"name": "vel_fade_15m (2-bar move >=5 ATR, vol >=4x, fade; stop 3 ATR, 2R, 4h)"}]},
- "risk_pct": 3.0,
- "max_positions": 6,
- "max_notional_x": 5,
- "max_leverage": 20,
- "daily_loss_halt_pct": 20,
- "kill_drawdown_pct": 60,
- "stale_secs": 330
+  "name": "grok-desk4",
+  "title": "Cascade Fade",
+  "summary": "Fades 30-minute liquidation-cascade moves: on the hot top-10 coins, when the last two 15m bars moved >= 5 ATR on >= 4x volume, enter the other way. Stop 3 ATR, target 2R, max hold 4h. Backtest (r8, 0.24% RT + funding): Apr-Jun +0.05R/trade, Jul-Nov +0.04R/trade, ~1.6 trades/day. Since 2026-12-05 (AT-26): no new entry on a coin for 8h after a losing trade on it (backtest, not live: OOS Jul-Nov +21% vs +13%, DD 36% vs 38%).",
+  "paper_only": true,
+  "initial_equity": 1000,
+  "port": 8091,
+  "universe": {
+    "rank": "hot",
+    "top_n": 10
+  },
+  "strategy": {
+    "kind": "vel_fade",
+    "params": {
+      "k": 5,
+      "v": 4,
+      "ksl": 3,
+      "rr": 2,
+      "hold_mins": 240,
+      "min_bars": 220
+    }
+  },
+  "rules": {
+    "name": "r8_cascade_fade_v2_at26",
+    "legs": [
+      {
+        "name": "vel_fade_15m (2-bar move >=5 ATR, vol >=4x, fade; stop 3 ATR, 2R, 4h; 8h same-coin cooldown after a loss)"
+      }
+    ]
+  },
+  "risk_pct": 3.0,
+  "max_positions": 6,
+  "max_notional_x": 5,
+  "max_leverage": 20,
+  "daily_loss_halt_pct": 20,
+  "kill_drawdown_pct": 60,
+  "stale_secs": 330,
+  "loss_cooldown_mins": 480
 }
