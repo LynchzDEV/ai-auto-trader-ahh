@@ -27,12 +27,12 @@ REST_N = [0]   # AT-14: Binance REST calls made by this process (logged per cycl
 def ban_until():
     try: return int(json.load(open(BAN_FILE)).get("until", 0))
     except Exception: return 0
-def get(path, _once=0, **q):
+def get(path, _once=0, _base=None, **q):
     """Binance public GET. On 418/429 it records the ban/back-off in BAN_FILE and every pdesk desk stops calling
     Binance until then (requests during a ban extend it)."""
     if ban_until() > now_ms(): raise BanError(f"binance banned/backing off until {iso(ban_until())}")
     REST_N[0] += 1
-    url = BASE + path + ("?" + urllib.parse.urlencode(q) if q else "")
+    url = (_base or BASE) + path + ("?" + urllib.parse.urlencode(q) if q else "")
     for a in range(1 if _once else 3):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "pdesk-paper/1.0"})
@@ -283,6 +283,49 @@ class Desk:
             s["meta"] = dict(s.get("meta") or {}, btc_ret_7d=(round(tr["r"], 5) if tr else None), btc_mult=m, btc_src=(tr["src"] if tr else None), btc_bar_open=(tr["last_open"] if tr else None))
         return dict(btc_ret_7d=(round(tr["r"], 5) if tr else None), btc_mult=(s["meta"]["btc_mult"] if sigs else None))
 
+    # ---------- AT-28: size by majors' open-interest 24h change (off unless desk.json has "oi_size") ----------
+    # "oi_size": {"symbols": [10 majors], "lookback_h": 24, "thr": -0.0002, "hi": 1.5, "lo": 0.5}
+    # Feature = log(sum of sumOpenInterestValue of the majors at the latest hourly point / same sum lookback_h hours earlier), the
+    # research/overhaul/at19/feat_oi.py "oi_maj_chg24" definition (data.binance.vision metrics). Live source: Binance public
+    # futures/data/openInterestHist (1h) via www.binance.com, cached per hour and fetched only when there is a signal
+    # (<= len(symbols) calls/hour). Ban file respected (get() raises during a ban). Unknown -> neutral size x1, logged.
+    OI_BASE = "https://www.binance.com/futures/data/"
+    def oi_change(self, getter=None):
+        cfgo = self.cfg.get("oi_size")
+        if not cfgo: return None
+        g = getter or get; H = 3_600_000; t = now_ms(); hc = (t // H) * H; lb = int(cfgo.get("lookback_h", 24))
+        c = getattr(self, "_oi_ch", None)
+        if c and c["hc"] == hc: return c
+        try:
+            if getattr(self, "source", "binance") == "gate" or ban_until() > t: raise BanError("binance unavailable (ban/gate)")
+            tot_now = tot_then = 0.0; ts_now = None
+            for sym in cfgo["symbols"]:
+                rows = g("openInterestHist", _once=1, _base=self.OI_BASE, symbol=sym, period="1h", limit=lb + 3)
+                v = {int(r["timestamp"]): float(r["sumOpenInterestValue"]) for r in rows if int(r["timestamp"]) <= t}
+                if not v: raise ValueError(f"no OI rows for {sym}")
+                tn = max(v) if ts_now is None else ts_now
+                if tn not in v or (tn - lb * H) not in v: raise ValueError(f"{sym} missing OI point {iso(tn)} or {iso(tn - lb * H)}")
+                ts_now = tn; tot_now += v[tn]; tot_then += v[tn - lb * H]
+                time.sleep(0.1)
+            if tot_then <= 0: raise ValueError("bad OI sum")
+            self._oi_ch = dict(hc=hc, ts=ts_now, chg=math.log(tot_now / tot_then), src="binance", at=iso())
+        except Exception as e:
+            self.log(f"oi_size error {e}")
+            old = getattr(self, "_oi_ch", None)
+            if old and t - old["hc"] < 3 * H: return dict(old, stale=True)
+            return None
+        return self._oi_ch
+    def apply_oi_size(self, sigs, getter=None):
+        cfgo = self.cfg.get("oi_size")
+        if not cfgo or not sigs: return None
+        oc = self.oi_change(getter)
+        if oc is None: m = 1.0
+        else: m = float(cfgo.get("hi", 1.5)) if oc["chg"] >= float(cfgo.get("thr", 0.0)) else float(cfgo.get("lo", 0.5))
+        for s in sigs:
+            s["risk_mult"] = float(s.get("risk_mult", 1.0)) * m
+            s["meta"] = dict(s.get("meta") or {}, oi_maj_chg24=(round(oc["chg"], 5) if oc else None), oi_mult=m, oi_ts=(oc["ts"] if oc else None))
+        return dict(oi_maj_chg24=(round(oc["chg"], 5) if oc else None), oi_mult=m, oi_stale=bool(oc and oc.get("stale")))
+
     # ---------- trading ----------
     # ---------- AT-21: equity-curve risk rules (config-driven; off unless desk.json has "risk_rules"; same definitions as the AT-15 simulator) ----------
     # "risk_rules": {"throttle": [{"dd": 0.30, "mult": 0.5}, ...], "anti_martingale": {"mult": 1.5, "tol": 0.02}}.
@@ -476,6 +519,8 @@ class Desk:
             bti = self.apply_btc_trend(sigs)   # AT-19: no-op unless desk.json has btc_trend_size
             info.update(universe=top, signals=[dict(symbol=s["symbol"], side=s["side"], reason=s["reason"], **({"risk_mult": s["risk_mult"]} if "risk_mult" in s else {})) for s in sigs])
             if bti: info.update(btc_trend=bti)
+            oii = self.apply_oi_size(sigs)     # AT-28: no-op unless desk.json has oi_size
+            if oii: info.update(oi_size=oii); info["signals"] = [dict(symbol=s["symbol"], side=s["side"], reason=s["reason"], **({"risk_mult": s["risk_mult"]} if "risk_mult" in s else {})) for s in sigs]
             opened = []; opened_pos = {}
             killed = L["killed"] or os.path.exists(self.kill_path)
             if late > float(self.cfg.get("stale_secs", 330)): info["skipped"] = "stale"
