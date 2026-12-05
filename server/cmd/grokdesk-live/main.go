@@ -25,7 +25,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: grokdesk-live <run|check|status|plan|testorder> --config live-c.json")
+		fmt.Fprintln(os.Stderr, "usage: grokdesk-live <run|check|status|plan|testorder|leftovers|flatten-leftovers|snapshot> --config live-c.json")
 		os.Exit(2)
 	}
 	cmd := os.Args[1]
@@ -120,6 +120,56 @@ func main() {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(p)
+	case "leftovers":
+		key, sec := os.Getenv("BINANCE_API_KEY"), os.Getenv("BINANCE_API_SECRET")
+		if key == "" || sec == "" {
+			fatal(fmt.Errorf("BINANCE_API_KEY / BINANCE_API_SECRET are not set"))
+		}
+		c := grokdesk.NewLiveClient(key, sec, grokdesk.LiveGate{DryRun: true, Testnet: testnet}) // DryRun: no mutating call
+		c.Base = orderBase
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		if err := c.SyncTime(ctx); err != nil {
+			fatal(err)
+		}
+		pos, algos, orders, err := grokdesk.Leftovers(ctx, c)
+		out := map[string]any{"env": env, "order_host": orderBase, "positions": pos, "open_algo_orders": algos, "open_orders": orders, "clean": len(pos) == 0 && len(algos) == 0 && len(orders) == 0}
+		if err != nil {
+			out["error"] = err.Error()
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(out)
+		if err != nil || len(pos) > 0 || len(algos) > 0 || len(orders) > 0 {
+			os.Exit(1)
+		}
+	case "flatten-leftovers":
+		if !testnet || dry {
+			fatal(fmt.Errorf("flatten-leftovers needs BINANCE_ENV=testnet and DRY_RUN=0"))
+		}
+		key, sec := os.Getenv("BINANCE_API_KEY"), os.Getenv("BINANCE_API_SECRET")
+		if key == "" || sec == "" {
+			fatal(fmt.Errorf("BINANCE_API_KEY / BINANCE_API_SECRET are not set"))
+		}
+		c := grokdesk.NewLiveClient(key, sec, gate)
+		c.Base = orderBase
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		if err := c.SyncTime(ctx); err != nil {
+			fatal(err)
+		}
+		if err := grokdesk.FlattenLeftovers(ctx, c, gate, os.Stdout); err != nil {
+			fatal(err)
+		}
+	case "snapshot":
+		b, err := grokdesk.WriteUISnapshot(cfg)
+		if err != nil {
+			fatal(err)
+		}
+		os.Stdout.Write(b)
+		if len(b) == 0 || b[len(b)-1] != '\n' {
+			fmt.Println()
+		}
 	case "testorder":
 		// testorder [--symbol BTCUSDT]: one tiny real order on the TESTNET through the full stop/close path.
 		if !testnet || dry {

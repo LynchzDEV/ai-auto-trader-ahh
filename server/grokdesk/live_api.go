@@ -143,7 +143,11 @@ type LiveAPI interface {
 	SetIsolated(ctx context.Context, sym string) error
 	SetLeverage(ctx context.Context, sym string, lev int) (int, error)
 	Market(ctx context.Context, sym, side string, qty float64, reduce bool, clientID string) (ExFill, error)
+	// Order is a follow-up query of one regular order (avgPrice is often 0 on the MARKET RESULT body).
+	Order(ctx context.Context, sym string, id int64) (ExFill, error)
 	StopOrder(ctx context.Context, sym, closeSide, kind string, trigger float64, clientID string) (int64, error)
+	OpenAlgos(ctx context.Context, sym string) ([]int64, error)
+	OpenOrders(ctx context.Context, sym string) ([]int64, error)
 	CancelAlgos(ctx context.Context, sym string) error
 	Trades(ctx context.Context, sym string, sinceMS int64) ([]ExTrade, error)
 }
@@ -524,16 +528,11 @@ func (c *LiveClient) Market(ctx context.Context, sym, side string, qty float64, 
 	if err != nil {
 		return ExFill{}, err
 	}
-	var o struct {
-		ID     int64  `json:"orderId"`
-		Status string `json:"status"`
-		Avg    string `json:"avgPrice"`
-		Exec   string `json:"executedQty"`
+	fill, err := parseOrderFill(b)
+	if err != nil {
+		return ExFill{}, err
 	}
-	if err := json.Unmarshal(b, &o); err != nil {
-		return ExFill{}, fmt.Errorf("order answer: %w", err)
-	}
-	return ExFill{OrderID: o.ID, Status: o.Status, AvgPrice: fnum(o.Avg), Qty: fnum(o.Exec)}, nil
+	return c.ResolveFill(ctx, sym, fill)
 }
 
 // StopOrder places a conditional close-position order (algo API): kind STOP_MARKET or TAKE_PROFIT_MARKET.
@@ -561,33 +560,216 @@ func (c *LiveClient) StopOrder(ctx context.Context, sym, closeSide, kind string,
 	return v.ID, nil
 }
 
-func (c *LiveClient) CancelAlgos(ctx context.Context, sym string) error {
+func parseOrderFill(b []byte) (ExFill, error) {
+	var o struct {
+		ID     int64  `json:"orderId"`
+		Status string `json:"status"`
+		Avg    string `json:"avgPrice"`
+		Exec   string `json:"executedQty"`
+		Cum    string `json:"cumQuote"`
+	}
+	if err := json.Unmarshal(b, &o); err != nil {
+		return ExFill{}, fmt.Errorf("order answer: %w", err)
+	}
+	avg, qty := fnum(o.Avg), fnum(o.Exec)
+	if avg <= 0 && qty > 0 && fnum(o.Cum) > 0 {
+		avg = fnum(o.Cum) / qty
+	}
+	return ExFill{OrderID: o.ID, Status: o.Status, AvgPrice: avg, Qty: qty}, nil
+}
+
+func alreadyGone(err error) bool {
+	if err == nil {
+		return false
+	}
+	var ae *APIError
+	if errors.As(err, &ae) && (ae.Code == -2011 || ae.HTTP == 400 && strings.Contains(strings.ToLower(ae.Msg), "unknown order")) {
+		return true
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "unknown order")
+}
+
+func parseIDList(b []byte, keys ...string) ([]int64, error) {
+	var raw any
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return nil, err
+	}
+	var rows []any
+	switch v := raw.(type) {
+	case []any:
+		rows = v
+	case map[string]any:
+		for _, k := range []string{"algoOrders", "orders", "data"} {
+			if a, ok := v[k].([]any); ok {
+				rows = a
+				break
+			}
+		}
+	}
+	var out []int64
+	for _, r := range rows {
+		m, ok := r.(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, k := range keys {
+			if n, ok := asInt64(m[k]); ok && n > 0 {
+				out = append(out, n)
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func asInt64(v any) (int64, bool) {
+	switch x := v.(type) {
+	case float64:
+		if x > 0 {
+			return int64(x), true
+		}
+	case json.Number:
+		n, err := x.Int64()
+		return n, err == nil && n > 0
+	case string:
+		n, err := strconv.ParseInt(x, 10, 64)
+		return n, err == nil && n > 0
+	}
+	return 0, false
+}
+
+func (c *LiveClient) Order(ctx context.Context, sym string, id int64) (ExFill, error) {
+	b, err := c.do(ctx, http.MethodGet, "/fapi/v1/order", url.Values{"symbol": {sym}, "orderId": {strconv.FormatInt(id, 10)}}, true, false, false)
+	if err != nil {
+		return ExFill{}, err
+	}
+	return parseOrderFill(b)
+}
+
+// ResolveFill fills in a missing avgPrice from a follow-up order query, then from userTrades.
+func (c *LiveClient) ResolveFill(ctx context.Context, sym string, fill ExFill) (ExFill, error) {
+	if fill.AvgPrice > 0 && fill.Qty > 0 {
+		return fill, nil
+	}
+	if fill.OrderID > 0 {
+		if q, err := c.Order(ctx, sym, fill.OrderID); err == nil {
+			if fill.AvgPrice <= 0 {
+				fill.AvgPrice = q.AvgPrice
+			}
+			if fill.Qty <= 0 {
+				fill.Qty = q.Qty
+			}
+			if q.Status != "" {
+				fill.Status = q.Status
+			}
+		}
+	}
+	if fill.AvgPrice <= 0 && fill.OrderID > 0 {
+		if trs, err := c.Trades(ctx, sym, 0); err == nil {
+			if avg, qty := vwapOf(trs, fill.OrderID); qty > 0 {
+				fill.AvgPrice = avg
+				if fill.Qty <= 0 {
+					fill.Qty = qty
+				}
+			}
+		}
+	}
+	return fill, nil
+}
+
+func vwapOf(trs []ExTrade, orderID int64) (avg, qty float64) {
+	var v float64
+	for _, t := range trs {
+		if t.OrderID == orderID && t.Qty > 0 && t.Price > 0 {
+			qty += t.Qty
+			v += t.Qty * t.Price
+		}
+	}
+	if qty > 0 {
+		avg = v / qty
+	}
+	return avg, qty
+}
+
+func (c *LiveClient) OpenAlgos(ctx context.Context, sym string) ([]int64, error) {
 	b, err := c.do(ctx, http.MethodGet, "/fapi/v1/openAlgoOrders", url.Values{"symbol": {sym}}, true, false, false)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var rows []struct {
-		ID int64 `json:"algoId"`
+	ids, err := parseIDList(b, "algoId", "algoID")
+	if err != nil {
+		return nil, fmt.Errorf("openAlgoOrders: %w", err)
 	}
-	if json.Unmarshal(b, &rows) != nil {
-		var w struct {
-			Orders []struct {
-				ID int64 `json:"algoId"`
-			} `json:"algoOrders"`
-		}
-		if err := json.Unmarshal(b, &w); err != nil {
-			return fmt.Errorf("openAlgoOrders: %w", err)
-		}
-		rows = w.Orders
+	return ids, nil
+}
+
+func (c *LiveClient) OpenOrders(ctx context.Context, sym string) ([]int64, error) {
+	b, err := c.do(ctx, http.MethodGet, "/fapi/v1/openOrders", url.Values{"symbol": {sym}}, true, false, false)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := parseIDList(b, "orderId", "orderID")
+	if err != nil {
+		return nil, fmt.Errorf("openOrders: %w", err)
+	}
+	return ids, nil
+}
+
+func (c *LiveClient) cancelOneAlgo(ctx context.Context, sym string, id int64) error {
+	_, err := c.do(ctx, http.MethodDelete, "/fapi/v1/algoOrder", url.Values{"symbol": {sym}, "algoId": {strconv.FormatInt(id, 10)}}, true, true, true)
+	return err
+}
+
+func (c *LiveClient) cancelOneOrder(ctx context.Context, sym string, id int64) error {
+	_, err := c.do(ctx, http.MethodDelete, "/fapi/v1/order", url.Values{"symbol": {sym}, "orderId": {strconv.FormatInt(id, 10)}}, true, true, true)
+	return err
+}
+
+// CancelAlgos cancels open conditional (algo) stop/TP orders and any leftover regular orders on sym.
+// "Unknown order" / -2011 is only treated as success after openAlgoOrders and openOrders are both empty.
+func (c *LiveClient) CancelAlgos(ctx context.Context, sym string) error {
+	_, errAllAlgo := c.do(ctx, http.MethodDelete, "/fapi/v1/algoOpenOrders", url.Values{"symbol": {sym}}, true, true, true)
+	_, errAllReg := c.do(ctx, http.MethodDelete, "/fapi/v1/allOpenOrders", url.Values{"symbol": {sym}}, true, true, true)
+	algos, errA := c.OpenAlgos(ctx, sym)
+	orders, errO := c.OpenOrders(ctx, sym)
+	if errA != nil {
+		return errA
+	}
+	if errO != nil {
+		return errO
 	}
 	var first error
-	for _, r := range rows {
-		_, err := c.do(ctx, http.MethodDelete, "/fapi/v1/algoOrder", url.Values{"symbol": {sym}, "algoId": {strconv.FormatInt(r.ID, 10)}}, true, true, true)
-		if err != nil && first == nil {
+	for _, id := range algos {
+		if err := c.cancelOneAlgo(ctx, sym, id); err != nil && !alreadyGone(err) && first == nil {
 			first = err
 		}
 	}
-	return first
+	for _, id := range orders {
+		if err := c.cancelOneOrder(ctx, sym, id); err != nil && !alreadyGone(err) && first == nil {
+			first = err
+		}
+	}
+	algos, errA = c.OpenAlgos(ctx, sym)
+	orders, errO = c.OpenOrders(ctx, sym)
+	if errA != nil {
+		return errA
+	}
+	if errO != nil {
+		return errO
+	}
+	if len(algos) == 0 && len(orders) == 0 {
+		return nil
+	}
+	if first != nil {
+		return first
+	}
+	if errAllAlgo != nil && !alreadyGone(errAllAlgo) {
+		return fmt.Errorf("cancel algo orders left %d open: %w", len(algos), errAllAlgo)
+	}
+	if errAllReg != nil && !alreadyGone(errAllReg) {
+		return fmt.Errorf("cancel orders left %d open: %w", len(orders), errAllReg)
+	}
+	return fmt.Errorf("open orders remain after cancel: %d algo %v, %d regular %v", len(algos), algos, len(orders), orders)
 }
 
 func (c *LiveClient) Trades(ctx context.Context, sym string, sinceMS int64) ([]ExTrade, error) {

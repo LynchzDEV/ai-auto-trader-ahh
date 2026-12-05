@@ -3,7 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { EquityChart, RANGES, valueAt, type Range } from '@/components/charts'
 import { NumberTicker } from '@/components/ui/number-ticker'
 import { Badge, Card, Dot, Progress, Segmented, SectionTitle } from '@/components/ui/primitives'
-import { MODES, baseOf, colorOf, curveFor, dur, freshOf, isn, longName, maxDD, nf, pctOf, px, sgn, startOf, tone, when, ago, equityNow, pctNow, useEquityMode, type Desk, type Position, type Snapshot, type Trade } from '@/lib/data'
+import { MODES, ago, baseOf, colorOf, curveFor, dur, equityNow, freshOf, isLive, isn, liveModeOf, longName, maxDD, nf, pctNow, pctOf, px, sgn, startOf, tone, useEquityMode, when, type Desk, type Position, type Snapshot, type Trade } from '@/lib/data'
 import { onLink } from '@/lib/router'
 import { cn } from '@/lib/utils'
 
@@ -92,6 +92,7 @@ export function DeskDetail({ snap, id, now }: { snap: Snapshot; id: string; now:
       <div className="flex items-center gap-2 px-1 pt-2">
         <span className="size-2.5 rounded-full" style={{ background: colorOf(d, i) }} />
         <motion.h1 layoutId={'desk-name-' + d.id} className="truncate text-[17px] font-semibold">{longName(d)}</motion.h1>
+        {isLive(d) && liveModeOf(d) && <Badge tone={liveModeOf(d) === 'LIVE' ? 'bad' : liveModeOf(d) === 'TESTNET' ? 'warn' : 'neutral'}>{liveModeOf(d)}</Badge>}
         {f.flag && <Badge tone="bad">{f.flag}</Badge>}
         <span className="ml-auto flex items-center gap-1.5 text-[12px] text-zinc-500"><Dot live={f.live} />{f.live ? ago(f.ageMs) : f.text}</span>
       </div>

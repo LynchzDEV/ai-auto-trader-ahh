@@ -228,15 +228,21 @@ func TestRoundingHelpers(t *testing.T) {
 // ---- Live layer against a fake exchange ----
 
 type fakeEx struct {
-	rules     SymRules
-	acct      ExAccount
-	pos       map[string]ExPos
-	orders    []string
-	stopErr   error
-	trades    []ExTrade
-	algos     int
-	levReturn int
-	testMark  float64
+	rules      SymRules
+	acct       ExAccount
+	pos        map[string]ExPos
+	orders     []string
+	stopErr    error
+	trades     []ExTrade
+	algos      int
+	levReturn  int
+	testMark   float64
+	nextID     int64
+	fills      map[int64]ExFill
+	openAlgos  map[string][]int64
+	openOrders map[string][]int64
+	cancelErr  error
+	orderAvg   float64 // if Market returns 0, Order/Trades can supply this
 }
 
 func (f *fakeEx) Rules(ctx context.Context, sym string) (SymRules, error) { return f.rules, nil }
@@ -278,7 +284,41 @@ func (f *fakeEx) Market(ctx context.Context, sym, side string, qty float64, redu
 		}
 		f.pos[sym] = ExPos{Symbol: sym, Amt: amt, Entry: 100, Mark: 100}
 	}
-	return ExFill{OrderID: 1, Status: "FILLED", AvgPrice: 100, Qty: qty}, nil
+	f.nextID++
+	avg := 100.0
+	if f.orderAvg != 0 || (f.orderAvg == 0 && false) {
+	}
+	report := 100.0
+	if f.orderAvg < 0 { // sentinel: report 0 on the RESULT, real avg lives on Order/Trades
+		report = 0
+		avg = -f.orderAvg
+	} else if f.orderAvg > 0 {
+		report, avg = f.orderAvg, f.orderAvg
+	}
+	fill := ExFill{OrderID: f.nextID, Status: "FILLED", AvgPrice: report, Qty: qty}
+	f.fills[fill.OrderID] = ExFill{OrderID: fill.OrderID, Status: "FILLED", AvgPrice: avg, Qty: qty}
+	px := avg
+	if px <= 0 {
+		px = 100
+	}
+	f.trades = append(f.trades, ExTrade{OrderID: fill.OrderID, Side: side, Price: px, Qty: qty, RealizedPL: 0, Commission: 0.03, Asset: "USDT", Time: time.Now().UnixMilli()})
+	if reduce && len(f.trades) >= 2 {
+		// close: small realized loss so the smoke can see a non-zero PnL
+		f.trades[len(f.trades)-1].RealizedPL = -0.12
+	}
+	return fill, nil
+}
+func (f *fakeEx) Order(ctx context.Context, sym string, id int64) (ExFill, error) {
+	if fill, ok := f.fills[id]; ok {
+		return fill, nil
+	}
+	return ExFill{}, fmt.Errorf("order %d not found", id)
+}
+func (f *fakeEx) OpenAlgos(ctx context.Context, sym string) ([]int64, error) {
+	return append([]int64{}, f.openAlgos[sym]...), nil
+}
+func (f *fakeEx) OpenOrders(ctx context.Context, sym string) ([]int64, error) {
+	return append([]int64{}, f.openOrders[sym]...), nil
 }
 func (f *fakeEx) StopOrder(ctx context.Context, sym, side, kind string, trig float64, id string) (int64, error) {
 	if f.stopErr != nil && kind == "STOP_MARKET" {
@@ -286,10 +326,24 @@ func (f *fakeEx) StopOrder(ctx context.Context, sym, side, kind string, trig flo
 	}
 	f.algos++
 	f.orders = append(f.orders, fmt.Sprintf("%s %s %s %g", kind, sym, side, trig))
-	return int64(f.algos), nil
+	idN := int64(f.algos)
+	f.openAlgos[sym] = append(f.openAlgos[sym], idN)
+	return idN, nil
 }
 func (f *fakeEx) CancelAlgos(ctx context.Context, sym string) error {
 	f.orders = append(f.orders, "cancel_algos "+sym)
+	if f.cancelErr != nil {
+		// already-gone: only OK if we also clear the lists (mirrors LiveClient)
+		if alreadyGone(f.cancelErr) && len(f.openAlgos[sym]) == 0 && len(f.openOrders[sym]) == 0 {
+			return nil
+		}
+		if alreadyGone(f.cancelErr) {
+			return fmt.Errorf("open orders remain after cancel: algos %v orders %v", f.openAlgos[sym], f.openOrders[sym])
+		}
+		return f.cancelErr
+	}
+	delete(f.openAlgos, sym)
+	delete(f.openOrders, sym)
 	return nil
 }
 func (f *fakeEx) Trades(ctx context.Context, sym string, since int64) ([]ExTrade, error) {
@@ -297,7 +351,8 @@ func (f *fakeEx) Trades(ctx context.Context, sym string, since int64) ([]ExTrade
 }
 
 func newFake() *fakeEx {
-	return &fakeEx{pos: map[string]ExPos{}, acct: ExAccount{MarginBalance: 150, WalletBalance: 150, Available: 150},
+	return &fakeEx{pos: map[string]ExPos{}, fills: map[int64]ExFill{}, openAlgos: map[string][]int64{}, openOrders: map[string][]int64{},
+		acct:  ExAccount{MarginBalance: 150, WalletBalance: 150, Available: 150},
 		rules: SymRules{Symbol: "XUSDT", Status: "TRADING", Step: 0.1, MinQty: 0.1, MaxQty: 500, Tick: 0.01, MinNotional: 5}}
 }
 
@@ -613,5 +668,124 @@ func TestSmokeRefusesLiveAndRunsOnTestnet(t *testing.T) {
 	}
 	if len(f.pos) != 0 || !strings.Contains(sb.String(), "SMOKE OK") {
 		t.Fatalf("position left open: %v\n%s", f.pos, sb.String())
+	}
+}
+
+func TestAlreadyGone(t *testing.T) {
+	if !alreadyGone(&APIError{HTTP: 400, Code: -2011, Msg: "Unknown order sent."}) {
+		t.Fatal("expected -2011 to be already-gone")
+	}
+	if alreadyGone(&APIError{HTTP: 400, Code: -1111, Msg: "nope"}) {
+		t.Fatal("other errors are not already-gone")
+	}
+}
+
+func TestCancelAlgosAlreadyGoneIsOKWhenListsEmpty(t *testing.T) {
+	banEnv(t)
+	m := &mockEx{}
+	// first two DELETEs (algoOpenOrders, allOpenOrders) return -2011; lists are empty
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m.hits.Add(1)
+		m.paths = append(m.paths, r.Method+" "+r.URL.Path)
+		switch r.URL.Path {
+		case "/fapi/v1/algoOpenOrders", "/fapi/v1/allOpenOrders":
+			if r.Method == http.MethodDelete {
+				w.WriteHeader(400)
+				w.Write([]byte(`{"code":-2011,"msg":"Unknown order sent."}`))
+				return
+			}
+			w.Write([]byte(`[]`))
+		case "/fapi/v1/openAlgoOrders", "/fapi/v1/openOrders":
+			w.Write([]byte(`[]`))
+		default:
+			w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(s.Close)
+	c := NewLiveClient("k", "s", LiveGate{DryRun: false, GoFile: "/x"})
+	c.Base = s.URL
+	if err := c.CancelAlgos(context.Background(), "BTCUSDT"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCancelAlgosAlreadyGoneFailsIfOrderRemains(t *testing.T) {
+	banEnv(t)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/fapi/v1/algoOpenOrders", "/fapi/v1/allOpenOrders", "/fapi/v1/algoOrder":
+			if r.Method == http.MethodDelete {
+				w.WriteHeader(400)
+				w.Write([]byte(`{"code":-2011,"msg":"Unknown order sent."}`))
+				return
+			}
+			w.Write([]byte(`[]`))
+		case "/fapi/v1/openAlgoOrders":
+			w.Write([]byte(`[{"algoId":1000000315965795}]`))
+		case "/fapi/v1/openOrders":
+			w.Write([]byte(`[]`))
+		default:
+			w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(s.Close)
+	c := NewLiveClient("k", "s", LiveGate{DryRun: false, GoFile: "/x"})
+	c.Base = s.URL
+	if err := c.CancelAlgos(context.Background(), "BTCUSDT"); err == nil {
+		t.Fatal("expected error when an algo order is still open")
+	}
+}
+
+func TestParseIDListWrappedAndArray(t *testing.T) {
+	a, err := parseIDList([]byte(`[{"algoId":11},{"algoId":12}]`), "algoId")
+	if err != nil || len(a) != 2 || a[0] != 11 {
+		t.Fatalf("%v %v", a, err)
+	}
+	b, err := parseIDList([]byte(`{"algoOrders":[{"algoId":99}]}`), "algoId")
+	if err != nil || len(b) != 1 || b[0] != 99 {
+		t.Fatalf("%v %v", b, err)
+	}
+}
+
+func TestResolveFillFromOrderAndTrades(t *testing.T) {
+	banEnv(t)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/fapi/v1/order":
+			w.Write([]byte(`{"orderId":42,"status":"FILLED","avgPrice":"0.00","executedQty":"0.0017","cumQuote":"75.68587"}`))
+		case "/fapi/v1/userTrades":
+			w.Write([]byte(`[{"orderId":42,"side":"BUY","price":"44521.1","qty":"0.0017","realizedPnl":"0","commission":"0.0303","commissionAsset":"USDT","time":1}]`))
+		default:
+			w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(s.Close)
+	c := NewLiveClient("k", "s", LiveGate{DryRun: true})
+	c.Base = s.URL
+	f, err := c.ResolveFill(context.Background(), "BTCUSDT", ExFill{OrderID: 42, Status: "FILLED", AvgPrice: 0, Qty: 0.0017})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(f.AvgPrice-44521.1) > 1 && math.Abs(f.AvgPrice-75.68587/0.0017) > 0.1 {
+		t.Fatalf("avg %g", f.AvgPrice)
+	}
+}
+
+func TestSmokeUsesResolvedAvgAndBothFills(t *testing.T) {
+	f := newFake()
+	f.orderAvg = -100.5 // RESULT avg 0; Order returns 100.5
+	var sb strings.Builder
+	if err := TestnetSmoke(context.Background(), f, LiveGate{Testnet: true}, "XUSDT", &sb); err != nil {
+		t.Fatalf("%v\n%s", err, sb.String())
+	}
+	out := sb.String()
+	if !strings.Contains(out, "SMOKE OK") || !strings.Contains(out, "fills: 2") {
+		t.Fatalf("%s", out)
+	}
+	if strings.Contains(out, "avg 0 ") {
+		t.Fatalf("avg still 0:\n%s", out)
+	}
+	if len(f.pos) != 0 || len(f.openAlgos["XUSDT"]) != 0 {
+		t.Fatalf("leftovers pos=%v algos=%v", f.pos, f.openAlgos)
 	}
 }

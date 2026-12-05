@@ -6,9 +6,10 @@ export type Trade = { symbol: string; side: string; qty?: number; entry?: number
 export type Position = { symbol: string; side: string; entry?: number; mark?: number; leverage?: number; notional?: number; stop?: number; take?: number; unrealized_pnl?: number; roe_pct?: number; open_time?: number; held_mins?: number; reason?: string }
 export type Version = { n?: number; name?: string; config_name?: string; started_ms?: number; ended_ms?: number | null; start_equity?: number; end_equity?: number; equity?: number; net_pnl?: number; net_pnl_pct?: number; trades?: number; win_rate_pct?: number | null; max_drawdown_pct?: number; note?: string; trade_list?: Trade[] }
 export type Account = { equity?: number; ledger_equity?: number; initial_equity?: number; realized_pnl?: number; unrealized_pnl?: number; day_pnl?: number; fees_paid?: number; drawdown_pct?: number; peak_equity?: number; open_positions?: number; closed_trades?: number; win_rate_pct?: number; killed?: boolean; target_equity?: number }
-export type Status = { killed?: boolean; halted?: boolean; desk_stale?: boolean; last_cycle?: string; last_cycle_age_sec?: number; cycle_minutes?: number }
+export type Status = { killed?: boolean; halted?: boolean; desk_stale?: boolean; last_cycle?: string; last_cycle_age_sec?: number; cycle_minutes?: number; live_mode?: string; binance_env?: string; stopped?: string }
 export type Desk = {
   id: string; label?: string; color?: string; error?: string; generated_at?: string; strategy?: string; legs?: string[]
+  kind?: string; live_mode?: string; binance_env?: string
   account?: Account; status?: Status; positions?: Position[]; trades?: Trade[]; closed_trades_version?: number
   equity_curve?: Pt[]; realized_curve?: Pt[]; version?: Version; versions?: Version[]
 }
@@ -19,6 +20,11 @@ const PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#22d3ee
 export const colorOf = (d: Desk, i = 0) => d.color || PALETTE[i % PALETTE.length]
 export const shortName = (d: Desk) => String(d.label || d.id).replace(/\s*\(.*\)\s*$/, '').replace(/^Desk (\d+):.*$/, 'Desk $1')
 export const longName = (d: Desk) => String(d.label || d.id).replace(/\s*\(.*\)\s*$/, '')
+/** Real-money / testnet runner. Kept out of the paper standings and the pooled paper total. */
+export const isLive = (d: Desk) => d.kind === 'live' || d.id === 'live-c' || /^REAL:/.test(d.label || '')
+export const paperDesks = (desks: Desk[]) => desks.filter((d) => !isLive(d))
+export const liveDesks = (desks: Desk[]) => desks.filter(isLive)
+export const liveModeOf = (d: Desk) => d.live_mode || d.status?.live_mode || ''
 export const startOf = (d: Desk) => {
   const a = d.account || {}, s = d.version?.start_equity
   return isn(a.initial_equity) && a.initial_equity > 0 ? a.initial_equity : isn(s) && s > 0 ? s : 1000

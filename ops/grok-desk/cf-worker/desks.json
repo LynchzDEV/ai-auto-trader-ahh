@@ -95,6 +95,16 @@
       "versions": "desk10/versions",
       "color": "#e879f9",
       "self_served": true
+    },
+    {
+      "id": "live-c",
+      "label": "REAL: High Risk + Frequent (testnet)",
+      "config": "live-c/live-c.json",
+      "port": 8100,
+      "versions": null,
+      "color": "#f59e0b",
+      "self_served": true,
+      "kind": "live"
     }
   ]
 }

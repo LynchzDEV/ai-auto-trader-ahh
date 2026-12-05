@@ -1,0 +1,109 @@
+{
+  "name": "live-c",
+  "strategy_file": "palm-strategy.json",
+  "db_path": "state/shadow-live-c.db",
+  "kill_file": "state/KILL",
+  "initial_equity": 150,
+  "fee_bps": 5,
+  "slippage_bps": 8,
+  "cycle_minutes": 5,
+  "cycle_delay_sec": 3,
+  "decision_ttl_mins": 12,
+  "accept_prev_requests": 1,
+  "min_liquidity_usd": 3000000,
+  "seeds": [
+    "FHEUSDT",
+    "IPUSDT",
+    "FRAXUSDT",
+    "FARTCOINUSDT"
+  ],
+  "scanner": {
+    "enabled": true,
+    "refresh_mins": 60,
+    "top_n": 20,
+    "oi_prefilter": 30,
+    "min_quote_volume_usd": 10000000,
+    "seed_rank_limit": 30,
+    "exclude_symbols": [
+      "USDCUSDT",
+      "BTCDOMUSDT"
+    ],
+    "max_request_symbols": 24,
+    "score_mode": "plain"
+  },
+  "caps": {
+    "max_leverage": 10,
+    "max_position_pct": 50,
+    "max_positions": 10,
+    "max_risk_per_trade_pct": 25,
+    "daily_loss_pct": 30,
+    "max_drawdown_pct": 30,
+    "min_sl_pct_floor": 0.5,
+    "max_tp_pct": 100,
+    "max_decision_ttl_mins": 30
+  },
+  "settings_defaults": {
+    "max_positions": 10,
+    "max_leverage": 10,
+    "max_position_pct": 50,
+    "max_risk_per_trade_pct": 25,
+    "min_risk_reward": 1.9,
+    "min_confidence": 60,
+    "safety_penalty_scale": 0.5,
+    "min_sl_pct": 0.5,
+    "max_sl_pct": 8,
+    "min_tp_pct": 0.5,
+    "guaranteed_profit": false,
+    "signal_confirmation": false,
+    "entry_safety_checks": false,
+    "default_trailing_stop": false,
+    "drawdown_close_threshold_pct": 100,
+    "min_profit_for_drawdown_roe_pct": 100000,
+    "max_hold_duration": false,
+    "noise_zone_protection": false
+  },
+  "rules": {
+    "enabled": true,
+    "name": "w5_wide_3pct_at25",
+    "risk_pct": 3.0,
+    "max_margin_pct": 15,
+    "min_bars": 220,
+    "top_n": 20,
+    "max_open": {
+      "5m": 10,
+      "15m": 10
+    },
+    "stale_secs": {
+      "5m": 150,
+      "15m": 330
+    },
+    "scan_at_close": true,
+    "legs": [
+      {
+        "name": "W5_wick_fade",
+        "interval": "5m",
+        "side": "both",
+        "wick_atr": 2.5,
+        "vol_ratio": 10,
+        "rsi_offset": 10,
+        "sl_atr": 4,
+        "rr": 2,
+        "trail_act_r": 0,
+        "trail_dist_r": 0,
+        "hold_mins": 480,
+        "risk_pct": 3.0
+      }
+    ]
+  },
+  "base_url": "https://fapi.binance.com",
+  "live": {
+    "enabled": true,
+    "capital_cap_usdt": 150,
+    "kill_equity_usdt": 105,
+    "max_leverage": 10,
+    "go_file": "/home/desk/LIVE_GO",
+    "tick_secs": 15,
+    "min_notional_buffer": 1.02
+  },
+  "_doc": "Desk C live runner config. Rules/legs/scanner/settings are copied from the paper 'fast' desk (High Risk + Frequent (wide)), sha256 of the source desk.json 4dc8fc2f...; changed: name, db_path (shadow ledger), initial_equity 150, fee_bps 5 (Binance taker), base_url fapi.binance.com, caps.max_drawdown_pct 30, live block."
+}

@@ -42,3 +42,6 @@ Build: `cd server && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -l
 
 Switch to testnet and verify: fill `.env` (BINANCE_ENV=testnet + demo key from demo.binance.com), `chmod 600 .env`, then
 `ctl.sh testorder` (one tiny order through entry, stop, take-profit, close, cancel; ends with `TESTNET SMOKE OK`), then `ctl.sh testnet`.
+
+## Dashboard
+The box pulls `ctl.sh snapshot` over SSH (no keys leave the server; no ingest token is stored on Vultr) and serves it at `127.0.0.1:8100` for the existing pusher. It appears on grokdesk.lynchz.dev as **REAL: High Risk + Frequent (testnet)** or **(LIVE)** when `BINANCE_ENV=live`, in a separate "Real-money test" section that is not part of the paper standings or the combined paper total. Read-only; no controls.

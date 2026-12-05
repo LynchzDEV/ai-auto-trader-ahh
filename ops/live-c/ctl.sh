@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Control script for the grokdesk live runner (desk C). Run as root (service control) on the server:
-#   /home/desk/grokdesk/ctl.sh status|logs|orders|restart|stop|dryrun|check|testorder|testnet|flatten|pause|resume|clear-stop|reset-state|golive <phrase>
+#   /home/desk/grokdesk/ctl.sh status|logs|orders|restart|stop|dryrun|check|leftovers|flatten-leftovers|snapshot|testorder|testnet|flatten|pause|resume|clear-stop|reset-state|golive <phrase>
 # Nothing here ever prints the API key or secret.
 set -euo pipefail
 H=/home/desk/grokdesk
@@ -23,6 +23,14 @@ stop)    need_root; systemctl stop $SVC; echo "stopped (exchange stop orders, if
 check)   # read-only signed account check (needs .env). Prints no secret.
   [ -s .env ] || { echo ".env is missing or empty"; exit 1; }
   asdesk bash -c 'set -a; . ./.env; set +a; exec ./grokdesk-live check --config live-c.json' ;;
+leftovers) # list open testnet/live positions and orders (signed GETs only). Prints no secrets.
+  haskeys || { echo ".env has no key/secret"; exit 1; }
+  asdesk bash -c 'set -a; . ./.env; set +a; exec ./grokdesk-live leftovers --config live-c.json' ;;
+flatten-leftovers) # close leftover TESTNET positions/orders from a failed smoke. Refuses unless BINANCE_ENV=testnet.
+  [ "$(envname)" = testnet ] || { echo "BINANCE_ENV is not testnet: refusing"; exit 1; }
+  haskeys || { echo ".env has no key/secret"; exit 1; }
+  asdesk bash -c 'set -a; . ./.env; set +a; DRY_RUN=0 BINANCE_ENV=testnet exec ./grokdesk-live flatten-leftovers --config live-c.json' ;;
+snapshot) asdesk ./grokdesk-live snapshot --config live-c.json ;;
 testorder) # one tiny REAL order on the TESTNET (fake money) through entry, stop, take-profit, close, cancel
   [ "$(envname)" = testnet ] || { echo "BINANCE_ENV is not testnet: refusing"; exit 1; }
   haskeys || { echo ".env has no key/secret"; exit 1; }
