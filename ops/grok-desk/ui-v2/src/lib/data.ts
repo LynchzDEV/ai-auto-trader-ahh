@@ -34,16 +34,16 @@ export const winRate = (d: Desk) => {
   return (100 * T.filter((t) => t.net_pnl > 0).length) / T.length
 }
 
-/** Equity points since the current version start, plus the live point. Real points only. */
+/** Equity points for the full run, plus the live point. Not rebased onto the current version's start equity. */
 export function curveOf(d: Desk, pushedAt?: string): Pt[] {
-  const V = d.version || {}, a = d.account || {}
+  const a = d.account || {}
   const gen = Date.parse(d.generated_at || pushedAt || '') || Date.now()
   let C = (d.equity_curve || []).filter((p) => isn(p.equity) && isn(p.t))
-  if (isn(V.started_ms) && isn(V.start_equity) && (!C.length || C[0].t > V.started_ms)) C = [{ t: V.started_ms, equity: V.start_equity }, ...C]
   if (isn(a.equity) && (!C.length || C[C.length - 1].t < gen)) C = [...C, { t: gen, equity: a.equity }]
   return C
 }
-export const baseOf = (d: Desk) => (isn(d.version?.start_equity) && d.version!.start_equity! > 0 ? d.version!.start_equity! : startOf(d))
+/** Baseline for "% since start": the desk's original 1,000 USDT, never the current version's start equity. */
+export const baseOf = (d: Desk) => startOf(d)
 
 /** Chart basis. 'realized' = start equity + closed-trade PnL only; 'mtm' = account equity incl. unrealized PnL on open positions (mark-to-market). */
 export type Mode = 'realized' | 'mtm'
@@ -66,27 +66,33 @@ const subMode = (f: () => void) => {
 /** Chart basis shared by every chart; default Realized, remembered in localStorage. */
 export const useEquityMode = () => [useSyncExternalStore(subMode, () => curMode, () => 'realized' as Mode), setEquityMode] as const
 
-/** Realized-only equity points: the pushed realized_curve, or (older snapshots) derived from the trade list. Ends at the snapshot time at the last realized value. */
+/** Realized-only equity points vs the 1,000 start: the pushed realized_curve, or (older snapshots) initial + closed-trade PnL. Ends at the snapshot time at the last realized value. Never rebased to the current version. */
 export function realizedOf(d: Desk, pushedAt?: string): Pt[] {
-  const V = d.version || {}, b = baseOf(d)
+  const b = startOf(d)
   const gen = Date.parse(d.generated_at || pushedAt || '') || Date.now()
   let R = (d.realized_curve || []).filter((p) => isn(p.equity) && isn(p.t))
   if (!R.length) {
     let run = b
-    R = [...(d.trades || [])].filter((t) => isn(t.close_time)).sort((x, y) => x.close_time - y.close_time).map((t) => ({ t: t.close_time, equity: (run += isn(t.net_pnl) ? t.net_pnl : 0) }))
+    R = [{ t: (d.trades || []).reduce((m, t) => Math.min(m, isn(t.open_time) ? t.open_time : isn(t.close_time) ? t.close_time : m), Infinity), equity: b }]
+    if (!Number.isFinite(R[0].t)) R = []
+    R = R.concat([...(d.trades || [])].filter((t) => isn(t.close_time)).sort((x, y) => x.close_time - y.close_time).map((t) => ({ t: t.close_time, equity: (run += isn(t.net_pnl) ? t.net_pnl : 0) })))
   }
-  if (isn(V.started_ms) && (!R.length || R[0].t > V.started_ms)) R = [{ t: V.started_ms, equity: b }, ...R]
+  const last = R.length ? R[R.length - 1].equity : (isn(d.account?.realized_pnl) ? b + d.account!.realized_pnl! : null)
   if (R.length && R[R.length - 1].t < gen) R = [...R, { t: gen, equity: R[R.length - 1].equity }]
+  else if (!R.length && isn(last)) R = [{ t: gen, equity: last }]
   return R
 }
 export const curveFor = (d: Desk, pushedAt: string | undefined, mode: Mode): Pt[] => (mode === 'realized' ? realizedOf(d, pushedAt) : curveOf(d, pushedAt))
-/** Current equity on the chosen basis. */
+/** Current equity on the chosen basis, always vs the original start (not the current version). */
 export function equityNow(d: Desk, mode: Mode): number | null {
-  if (mode === 'mtm') return isn(d.account?.equity) ? d.account!.equity! : null
+  const a = d.account || {}, b = startOf(d)
+  if (mode === 'mtm') return isn(a.equity) ? a.equity : null
+  if (isn(a.realized_pnl)) return b + a.realized_pnl
+  if (isn(a.equity) && isn(a.unrealized_pnl)) return a.equity - a.unrealized_pnl
   const R = realizedOf(d)
   return R.length ? R[R.length - 1].equity : null
 }
-export const pctNow = (d: Desk, mode: Mode) => { const e = equityNow(d, mode); return e == null ? null : 100 * (e / baseOf(d) - 1) }
+export const pctNow = (d: Desk, mode: Mode) => { const e = equityNow(d, mode); return e == null ? null : 100 * (e / startOf(d) - 1) }
 
 /** First moment this desk left its start equity, opened a position, or closed a trade. Null if it is still waiting. */
 export function firstActivity(d: Desk, pushedAt?: string): number | null {

@@ -79,7 +79,7 @@ export function RaceChart({ snap, compact }: { snap: Snapshot; compact?: boolean
             if (tooEarly) { label = '—'; cls = 'text-zinc-500' }
             else {
               const v = scrubT == null ? pctNow(d, mode) : (() => { const p = valueAt(curveFor(d, snap.pushed_at, mode), scrubT); return p ? 100 * (p.equity / baseOf(d) - 1) : null })()
-              label = sgn(v, 1, '%'); cls = tone(v)
+              label = sgn(v, 2, '%'); cls = tone(v)
             }
           }
           return (
@@ -170,6 +170,7 @@ export function Overview({ snap, now, dual, activeId }: { snap: Snapshot; now: n
         </>
       )}
       <SectionTitle>Standings</SectionTitle>
+      <p className="px-1 pb-2 text-[12px] text-zinc-500">Equity incl. unrealized, vs 1,000 start</p>
       <Card className="p-1">
         {ranked.map((d, k) => <DeskRow key={d.id} d={d} snap={snap} now={now} rank={k + 1} i={idx(d)} active={activeId === d.id} pulse={freshly(d.id)} delay={stag(k)} />)}
         {bad.map((d) => (

@@ -3,7 +3,7 @@
   "desks": [
     {
       "id": "main",
-      "label": "Main desk (wick v3, 1.5%)",
+      "label": "Main (1.5% risk)",
       "config": "desk.json",
       "port": 8088,
       "versions": null,
@@ -11,7 +11,7 @@
     },
     {
       "id": "hf",
-      "label": "HF desk (wick v3, 3% doubling run)",
+      "label": "High Risk (3%)",
       "config": "hf/desk.json",
       "port": 8089,
       "versions": "hf/versions",
@@ -19,7 +19,7 @@
     },
     {
       "id": "fast",
-      "label": "Fast desk (high-freq, high-risk)",
+      "label": "High Risk + Frequent (wide)",
       "config": "fast/desk.json",
       "port": 8090,
       "versions": "fast/versions",
@@ -27,7 +27,7 @@
     },
     {
       "id": "w5",
-      "label": "W5 desk (strict wick fade, 3%)",
+      "label": "High Risk + Frequent (tight)",
       "config": "w5/desk.json",
       "port": 8098,
       "versions": "w5/versions",
@@ -35,7 +35,7 @@
     },
     {
       "id": "desk4",
-      "label": "Desk 4: cascade fade (r8, 3%)",
+      "label": "Test: Cascade Fade",
       "config": "desk4/desk.json",
       "port": 8091,
       "versions": "desk4/versions",
@@ -44,7 +44,7 @@
     },
     {
       "id": "desk5",
-      "label": "Desk 5: pump fade (r8, frequent, 2%)",
+      "label": "Test: Pump Fade",
       "config": "desk5/desk.json",
       "port": 8092,
       "versions": "desk5/versions",
@@ -53,7 +53,7 @@
     },
     {
       "id": "desk6",
-      "label": "Desk 6: minute-scan wick fade (AT-10, 3%)",
+      "label": "Test: Minute Wick",
       "config": "desk6/desk.json",
       "port": 8093,
       "versions": "desk6/versions",
@@ -62,7 +62,7 @@
     },
     {
       "id": "desk7",
-      "label": "Desk 7: desk6 + long-wick B (AT-1, 2.5%)",
+      "label": "Test: Minute + Long Wick",
       "config": "desk7/desk.json",
       "port": 8094,
       "versions": "desk7/versions",
@@ -71,7 +71,7 @@
     },
     {
       "id": "desk8",
-      "label": "Desk 8: desk6 + stretch-sized W15 (AT-12, 2%)",
+      "label": "Test: Minute Wick 2.75%",
       "config": "desk8/desk.json",
       "port": 8095,
       "versions": "desk8/versions",
@@ -80,7 +80,7 @@
     },
     {
       "id": "desk9",
-      "label": "Desk 9: pump fade, BTC 7d-trend sized (AT-19, 2%)",
+      "label": "Test: Pump Fade BTC-Sized",
       "config": "desk9/desk.json",
       "port": 8096,
       "versions": "desk9/versions",
@@ -89,7 +89,7 @@
     },
     {
       "id": "desk10",
-      "label": "Desk 10: down-cascade continuation short (AT-13, 2.5%)",
+      "label": "Test: Cascade Short",
       "config": "desk10/desk.json",
       "port": 8097,
       "versions": "desk10/versions",
