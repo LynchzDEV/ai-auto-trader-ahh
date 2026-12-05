@@ -521,6 +521,9 @@ func (d *Desk) ruleEntry(ctx context.Context, s RuleSignal, barClose int64, now 
 	if _, ok := d.B.Positions[s.Symbol]; ok {
 		return "skipped: position already open"
 	}
+	if d.Live != nil && s.Source != "binance" {
+		return "skipped: live runner trades Binance candles only (got " + s.Source + ")"
+	}
 	iv := s.Interval
 	if iv == "" {
 		iv = "15m"
