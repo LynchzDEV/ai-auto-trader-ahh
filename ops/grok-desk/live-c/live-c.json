@@ -103,7 +103,8 @@
     "max_leverage": 10,
     "go_file": "/home/desk/LIVE_GO",
     "tick_secs": 15,
-    "min_notional_buffer": 1.02
+    "min_notional_buffer": 1.02,
+    "free_margin_pct": 15
   },
-  "_doc": "Desk C live runner config. Rules/legs/scanner/settings are copied from the paper 'fast' desk (High Risk + Frequent (wide)), sha256 of the source desk.json 4dc8fc2f...; changed: name, db_path (shadow ledger), initial_equity 150, fee_bps 5 (Binance taker), base_url fapi.binance.com, caps.max_drawdown_pct 30, live block."
+  "_doc": "Desk C live runner config. Rules/legs/scanner/settings are copied from the paper 'fast' desk (High Risk + Frequent (wide)), sha256 of the source desk.json 4dc8fc2f...; changed: name, db_path (shadow ledger), initial_equity 150, fee_bps 5 (Binance taker), base_url fapi.binance.com, caps.max_drawdown_pct 30, live block, free_margin_pct 15 (margin budget inside the 150 cap, independent of wallet size)."
 }

@@ -142,6 +142,8 @@ type LiveAPI interface {
 	MultiAssets(ctx context.Context) (bool, error)
 	SetIsolated(ctx context.Context, sym string) error
 	SetLeverage(ctx context.Context, sym string, lev int) (int, error)
+	// MaxLeverage is the highest initial leverage the exchange bracket allows for sym (0 if unknown).
+	MaxLeverage(ctx context.Context, sym string) (int, error)
 	Market(ctx context.Context, sym, side string, qty float64, reduce bool, clientID string) (ExFill, error)
 	// Order is a follow-up query of one regular order (avgPrice is often 0 on the MARKET RESULT body).
 	Order(ctx context.Context, sym string, id int64) (ExFill, error)
@@ -160,12 +162,14 @@ type LiveClient struct {
 	HTTP   *http.Client
 	Gate   LiveGate
 
-	offset  atomic.Int64
-	synced  atomic.Int64
-	Sent    atomic.Int64 // mutating requests that actually left the process
-	mu      sync.Mutex
-	rules   map[string]SymRules
-	rulesAt time.Time
+	offset   atomic.Int64
+	synced   atomic.Int64
+	Sent     atomic.Int64 // mutating requests that actually left the process
+	mu       sync.Mutex
+	rules    map[string]SymRules
+	rulesAt  time.Time
+	brackets map[string]int
+	brackAt  time.Time
 }
 
 func NewLiveClient(key, secret string, gate LiveGate) *LiveClient {
@@ -486,6 +490,50 @@ func (c *LiveClient) SetLeverage(ctx context.Context, sym string, lev int) (int,
 		return 0, errors.New("leverage: unreadable answer")
 	}
 	return v.Leverage, nil
+}
+
+func (c *LiveClient) MaxLeverage(ctx context.Context, sym string) (int, error) {
+	c.mu.Lock()
+	if time.Since(c.brackAt) < time.Hour && c.brackets != nil {
+		if v, ok := c.brackets[sym]; ok {
+			c.mu.Unlock()
+			return v, nil
+		}
+	}
+	c.mu.Unlock()
+	b, err := c.do(ctx, http.MethodGet, "/fapi/v1/leverageBracket", url.Values{"symbol": {sym}}, true, false, false)
+	if err != nil {
+		return 0, err
+	}
+	var rows []struct {
+		Symbol   string `json:"symbol"`
+		Brackets []struct {
+			InitialLeverage int `json:"initialLeverage"`
+		} `json:"brackets"`
+	}
+	if json.Unmarshal(b, &rows) != nil {
+		return 0, fmt.Errorf("leverageBracket: unreadable answer")
+	}
+	got := map[string]int{}
+	for _, r := range rows {
+		max := 0
+		for _, br := range r.Brackets {
+			if br.InitialLeverage > max {
+				max = br.InitialLeverage
+			}
+		}
+		if max > 0 {
+			got[r.Symbol] = max
+		}
+	}
+	c.mu.Lock()
+	c.brackets, c.brackAt = got, time.Now()
+	v := got[sym]
+	c.mu.Unlock()
+	if v <= 0 {
+		return 0, fmt.Errorf("no leverage bracket for %s", sym)
+	}
+	return v, nil
 }
 
 // FormatDecimals renders v with as many decimals as step has (step 0.001 -> 3).

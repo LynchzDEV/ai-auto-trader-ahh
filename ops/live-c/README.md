@@ -13,6 +13,7 @@ stop that fired is booked on the shadow ledger at the real exit price). Real fil
 
 ## Hard limits (code, not just config)
 - capital = min(futures margin balance at first start, 150); sizes scale down if shadow equity is above the cap
+- margin budget: sum of initial margins of open positions must stay inside capital × (1 − free_margin_pct), with free_margin_pct at least 15. Enforced against the 150 USDT cap (and current runner equity if lower), never against the exchange wallet (a 4,624 USDT testnet balance does not loosen it). A new entry that does not fit first raises leverage up to min(10, exchange bracket max) to cut margin, then scales qty down (still above min notional × 1.02); otherwise it is skipped (`skipped_margin`) and the shadow ledger does not book it. Other skip codes: `skipped_min_notional`, `skipped_testnet_symbol`. Logged per desk to the runner log and `logs/live-orders.jsonl`.
 - hard kill when runner equity (capital + account margin-balance change) <= 105 USDT (-30%): flatten, cancel, write `state/KILL` and `state/LIVE_STOPPED`, exit 0 (stays down)
 - ISOLATED margin set per symbol, leverage <= min(paper leverage, 10, exchange bracket)
 - order qty floored to LOT_SIZE step, skipped (never upsized) below minQty / MIN_NOTIONAL (x1.02) / above max market qty

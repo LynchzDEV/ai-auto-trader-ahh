@@ -171,7 +171,7 @@ func WriteUISnapshot(c *Config) ([]byte, error) {
 		"equity_curve":    curve,
 		"realized_curve":  rcurve,
 		"pending_entries": []any{},
-		"settings":        map[string]any{"capital_usdt": capital, "kill_equity_usdt": st.KillEquity, "max_leverage": c.Live.MaxLeverage},
+		"settings":        map[string]any{"capital_usdt": capital, "kill_equity_usdt": st.KillEquity, "max_leverage": c.Live.MaxLeverage, "margin_budget_usdt": st.MarginBudget, "used_margin_usdt": st.UsedMargin, "free_margin_usdt": st.FreeMargin, "free_margin_pct": st.FreeMarginPct},
 		"hard_caps":       c.Caps,
 		"marks":           map[string]any{},
 	}

@@ -243,9 +243,20 @@ type fakeEx struct {
 	openOrders map[string][]int64
 	cancelErr  error
 	orderAvg   float64 // if Market returns 0, Order/Trades can supply this
+	maxLev     int     // exchange bracket cap; 0 means unknown (config cap applies)
+	rulesErr   error
+	missing    map[string]bool
 }
 
-func (f *fakeEx) Rules(ctx context.Context, sym string) (SymRules, error) { return f.rules, nil }
+func (f *fakeEx) Rules(ctx context.Context, sym string) (SymRules, error) {
+	if f.rulesErr != nil {
+		return SymRules{}, f.rulesErr
+	}
+	if f.missing[sym] {
+		return SymRules{}, fmt.Errorf("%s not in exchangeInfo", sym)
+	}
+	return f.rules, nil
+}
 func (f *fakeEx) MarkPrice(ctx context.Context, sym string) (float64, error) {
 	if f.testMark > 0 {
 		return f.testMark, nil
@@ -265,6 +276,9 @@ func (f *fakeEx) MultiAssets(ctx context.Context) (bool, error) { return false, 
 func (f *fakeEx) SetIsolated(ctx context.Context, sym string) error {
 	f.orders = append(f.orders, "isolated "+sym)
 	return nil
+}
+func (f *fakeEx) MaxLeverage(ctx context.Context, sym string) (int, error) {
+	return f.maxLev, nil
 }
 func (f *fakeEx) SetLeverage(ctx context.Context, sym string, lev int) (int, error) {
 	f.orders = append(f.orders, fmt.Sprintf("lev %s %d", sym, lev))
@@ -401,8 +415,8 @@ func TestPlanSizingAndMinimums(t *testing.T) {
 		t.Fatalf("leverage not capped: %d", p.Lev)
 	}
 	// below min notional: skipped, never upsized
-	if _, err := l.Plan(ctx, d, "XUSDT", "long", 4, 150, 100, 10, 97, 105); err == nil || !strings.Contains(err.Error(), "not upsized") {
-		t.Fatalf("tiny order should be skipped: %v", err)
+	if _, err := l.Plan(ctx, d, "XUSDT", "long", 4, 150, 100, 10, 97, 105); err == nil || isSkip(err) == nil || isSkip(err).Code != SkipMinNotional || !strings.Contains(err.Error(), "not upsized") {
+		t.Fatalf("tiny order should be skipped_min_notional: %v", err)
 	}
 	// a stricter exchange minimum (BTC-style 100 USDT) skips a 56 USDT order
 	f.rules.MinNotional = 100
@@ -611,8 +625,13 @@ func TestValidateLiveRefusesTrailingAndTrend(t *testing.T) {
 func TestLiveConfigHardCeilings(t *testing.T) {
 	c := LiveConfig{CapitalCapUSDT: 1000, MaxLeverage: 50}
 	c.normalize()
-	if c.CapitalCapUSDT != 150 || c.MaxLeverage != 10 || c.KillEquityUSDT != 105 {
+	if c.CapitalCapUSDT != 150 || c.MaxLeverage != 10 || c.KillEquityUSDT != 105 || c.FreeMarginPct != 15 {
 		t.Fatalf("%+v", c)
+	}
+	c = LiveConfig{FreeMarginPct: 5}
+	c.normalize()
+	if c.FreeMarginPct != 15 {
+		t.Fatalf("free margin floor was loosened: %+v", c)
 	}
 }
 
@@ -787,5 +806,206 @@ func TestSmokeUsesResolvedAvgAndBothFills(t *testing.T) {
 	}
 	if len(f.pos) != 0 || len(f.openAlgos["XUSDT"]) != 0 {
 		t.Fatalf("leftovers pos=%v algos=%v", f.pos, f.openAlgos)
+	}
+}
+
+func TestMarginBudgetTenTightStops(t *testing.T) {
+	// Worked example: 150 USDT cap, 15% free reserve, 10 tight-stop signals.
+	// Each signal: 3% risk, 0.8% stop → paper notional 150*0.03/0.008 = 562.5, already at 10x
+	// (paper would want 25x from max_margin_pct 15). Initial margin 56.25, plus 2×5 bps fees 0.5625.
+	// Budget = 150 * 0.85 = 127.5. Wallet is 4,624 (testnet-sized) and must not loosen the cap.
+	f := newFake()
+	f.acct = ExAccount{MarginBalance: 150, WalletBalance: 4624, Available: 4624}
+	f.rules = SymRules{Symbol: "XUSDT", Status: "TRADING", Step: 0.001, MinQty: 0.001, MaxQty: 5000, Tick: 0.01, MinNotional: 5}
+	d, l := liveDesk(t, f, false)
+	// Preflight may have set capital from MarginBalance 150; keep the huge available after start.
+	f.acct.Available = 4624
+	f.acct.WalletBalance = 4624
+	ctx := context.Background()
+	const paperN, paperEq, mark = 562.5, 150.0, 100.0
+	type row struct {
+		sym            string
+		ok             bool
+		code           string
+		notional, marg float64
+		lev            int
+		scaled         bool
+	}
+	var got []row
+	for i := 1; i <= 10; i++ {
+		sym := fmt.Sprintf("S%dUSDT", i)
+		p, err := l.Plan(ctx, d, sym, "long", paperN, paperEq, mark, 10, 99.2, 101.6)
+		r := row{sym: sym}
+		if err != nil {
+			if se := isSkip(err); se != nil {
+				r.code = se.Code
+			} else {
+				t.Fatalf("trade %d unexpected error: %v", i, err)
+			}
+			// Shadow must not book a skipped signal.
+			if _, err := d.B.Open(sym, "long", paperN, mark, 10, 99.2, 101.6, 1); err == nil && d.B.Positions[sym] != nil && r.code != "" {
+				// we must not call Open on skip — delete if the test itself booked by mistake
+			}
+			if d.B.Positions[sym] != nil {
+				t.Fatalf("trade %d skipped but shadow booked %s", i, sym)
+			}
+			got = append(got, r)
+			continue
+		}
+		pos, oerr := d.B.Open(sym, "long", p.Notional, p.Mark, p.Lev, p.Stop, p.Take, int64(i))
+		if oerr != nil {
+			t.Fatalf("trade %d shadow open: %v (plan %+v)", i, oerr, p)
+		}
+		r.ok, r.notional, r.marg, r.lev, r.scaled = true, p.Notional, p.Margin, p.Lev, p.QtyScaled
+		if math.Abs(pos.Margin-p.Margin) > 0.02 {
+			t.Fatalf("trade %d shadow margin %.4f != plan %.4f", i, pos.Margin, p.Margin)
+		}
+		got = append(got, r)
+	}
+	if !got[0].ok || !got[1].ok || got[0].lev != 10 || got[1].lev != 10 || got[0].scaled || got[1].scaled {
+		t.Fatalf("trades 1-2 should be full size at 10x: %+v", got[:2])
+	}
+	if math.Abs(got[0].notional-562.5) > 0.05 || math.Abs(got[0].marg-56.25) > 0.05 {
+		t.Fatalf("trade 1 size: %+v", got[0])
+	}
+	if !got[2].ok || !got[2].scaled || got[2].lev != 10 {
+		t.Fatalf("trade 3 should scale down at 10x: %+v", got[2])
+	}
+	// remain after two full 56.25 margins is 15.00; scaled notional ≈ 15 / (0.1 + 0.001) = 148.51, floored to 0.001 qty.
+	if got[2].notional < 140 || got[2].notional > 149 || got[2].marg > 15.01 {
+		t.Fatalf("trade 3 scaled size off: %+v", got[2])
+	}
+	for i := 3; i < 10; i++ {
+		if got[i].ok || got[i].code != SkipMargin {
+			t.Fatalf("trade %d should be skipped_margin: %+v", i+1, got[i])
+		}
+		if d.B.Positions[got[i].sym] != nil {
+			t.Fatalf("trade %d booked on shadow after skip", i+1)
+		}
+	}
+	if len(d.B.Positions) != 3 {
+		t.Fatalf("shadow should hold 3 positions, has %d", len(d.B.Positions))
+	}
+	used := l.usedInitialMargin(d)
+	budget := marginBudget(150, 15)
+	if used > budget+1e-6 {
+		t.Fatalf("used margin %.4f exceeds budget %.4f", used, budget)
+	}
+	// A 4,624 wallet must not allow a 4th full (or even min-notional) entry.
+	if _, err := l.Plan(ctx, d, "S99USDT", "long", paperN, paperEq, mark, 10, 99.2, 101.6); isSkip(err) == nil || isSkip(err).Code != SkipMargin {
+		t.Fatalf("huge wallet loosened the cap: %v", err)
+	}
+}
+
+func TestMarginRaisesLeverageThenScales(t *testing.T) {
+	f := newFake()
+	f.rules = SymRules{Symbol: "XUSDT", Status: "TRADING", Step: 0.001, MinQty: 0.001, MaxQty: 5000, Tick: 0.01, MinNotional: 5}
+	d, l := liveDesk(t, f, false)
+	ctx := context.Background()
+	// 400 USDT notional at paper 3x needs ~133.7 with fees, above the 127.5 budget.
+	// Raising to 4x cuts margin to 100 + 0.4 fees, which fits.
+	p, err := l.Plan(ctx, d, "XUSDT", "long", 400, 150, 100, 3, 97, 105)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.LevRaised || p.QtyScaled || p.Lev != 4 || math.Abs(p.Notional-400) > 0.1 {
+		t.Fatalf("expected raise 3x->4x at full size: %+v", p)
+	}
+	if _, err := d.B.Open("XUSDT", "long", p.Notional, p.Mark, p.Lev, p.Stop, p.Take, 1); err != nil {
+		t.Fatal(err)
+	}
+	// Remaining budget ~27.5. A 500 notional at 3x (and even at 10x: margin 50) does not fit; scale at 10x.
+	p2, err := l.Plan(ctx, d, "YUSDT", "long", 500, 150, 100, 3, 97, 105)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p2.LevRaised || !p2.QtyScaled || p2.Lev != 10 || p2.Notional >= 500 || p2.Margin > 28 {
+		t.Fatalf("expected raise to 10x then scale: %+v", p2)
+	}
+}
+
+func TestSkipReasonsAndNoShadowOnSkip(t *testing.T) {
+	f := newFake()
+	f.rules = SymRules{Symbol: "XUSDT", Status: "TRADING", Step: 0.1, MinQty: 0.1, MaxQty: 500, Tick: 0.01, MinNotional: 5}
+	d, l := liveDesk(t, f, false)
+	ctx := context.Background()
+
+	// min notional
+	_, err := l.Plan(ctx, d, "XUSDT", "long", 4, 150, 100, 10, 97, 105)
+	if isSkip(err) == nil || isSkip(err).Code != SkipMinNotional {
+		t.Fatalf("min notional: %v", err)
+	}
+	l.logSkip("XUSDT", err)
+
+	// symbol missing on testnet
+	l.Gate.Testnet = true
+	f.missing = map[string]bool{"MISSINGUSDT": true}
+	_, err = l.Plan(ctx, d, "MISSINGUSDT", "long", 225, 150, 100, 10, 97, 105)
+	if isSkip(err) == nil || isSkip(err).Code != SkipTestnetSymbol {
+		t.Fatalf("missing symbol: %v", err)
+	}
+	l.logSkip("MISSINGUSDT", err)
+	l.Gate.Testnet = false
+
+	// fill the budget then margin-skip; shadow stays empty for the skipped symbol
+	f.rules.Step, f.rules.MinQty = 0.001, 0.001
+	for i := 1; i <= 2; i++ {
+		sym := fmt.Sprintf("A%dUSDT", i)
+		p, err := l.Plan(ctx, d, sym, "long", 562.5, 150, 100, 10, 99.2, 101.6)
+		if err != nil {
+			t.Fatalf("seed %s: %v", sym, err)
+		}
+		if _, err := d.B.Open(sym, "long", p.Notional, p.Mark, p.Lev, p.Stop, p.Take, int64(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// remain 15: one scaled fill, then skip
+	p, err := l.Plan(ctx, d, "B1USDT", "long", 562.5, 150, 100, 10, 99.2, 101.6)
+	if err != nil || !p.QtyScaled {
+		t.Fatalf("expected scaled fill: %+v %v", p, err)
+	}
+	if _, err := d.B.Open("B1USDT", "long", p.Notional, p.Mark, p.Lev, p.Stop, p.Take, 3); err != nil {
+		t.Fatal(err)
+	}
+	_, err = l.Plan(ctx, d, "SKIPUSDT", "long", 562.5, 150, 100, 10, 99.2, 101.6)
+	if isSkip(err) == nil || isSkip(err).Code != SkipMargin {
+		t.Fatalf("margin skip: %v", err)
+	}
+	l.logSkip("SKIPUSDT", err)
+	if d.B.Positions["SKIPUSDT"] != nil {
+		t.Fatal("shadow booked a skipped_margin signal")
+	}
+
+	logb, _ := os.ReadFile(l.ordersLog())
+	logs := string(logb)
+	for _, code := range []string{SkipMinNotional, SkipTestnetSymbol, SkipMargin} {
+		if !strings.Contains(logs, code) {
+			t.Fatalf("orders log missing %s:\n%s", code, logs)
+		}
+	}
+}
+
+func TestFitMarginPure(t *testing.T) {
+	if marginBudget(150, 10) != 127.5 || marginBudget(150, 15) != 127.5 {
+		t.Fatalf("budget must not loosen below 15%%: %g %g", marginBudget(150, 10), marginBudget(150, 15))
+	}
+	if marginBudget(150, 20) != 120 {
+		t.Fatalf("higher reserve should shrink the budget: %g", marginBudget(150, 20))
+	}
+	fit, err := fitMargin(562.5, 100, 10, 10, 127.5, 5, 0.001, 5000, 0.001, 0.0005, 1.02)
+	if err != nil || fit.Lev != 10 || fit.LevRaised || fit.QtyScaled || math.Abs(fit.Margin-56.25) > 1e-9 {
+		t.Fatalf("full size: %+v %v", fit, err)
+	}
+	fit, err = fitMargin(562.5, 100, 10, 10, 15, 5, 0.001, 5000, 0.001, 0.0005, 1.02)
+	if err != nil || !fit.QtyScaled || fit.Notional > 149 || fit.Notional < 140 {
+		t.Fatalf("scale: %+v %v", fit, err)
+	}
+	_, err = fitMargin(562.5, 100, 10, 10, 0.1, 5, 0.001, 5000, 0.001, 0.0005, 1.02)
+	if err == nil || err.Code != SkipMargin {
+		t.Fatalf("expected skipped_margin: %v", err)
+	}
+	fit, err = fitMargin(400, 100, 3, 10, 127.5, 5, 0.001, 5000, 0.001, 0.0005, 1.02)
+	if err != nil || !fit.LevRaised || fit.Lev != 4 || fit.QtyScaled {
+		t.Fatalf("raise lev: %+v %v", fit, err)
 	}
 }

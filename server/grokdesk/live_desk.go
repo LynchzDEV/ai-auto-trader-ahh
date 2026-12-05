@@ -40,6 +40,7 @@ type LiveConfig struct {
 	GoFile         string  `json:"go_file"`          // entries need this file (and DRY_RUN=0)
 	TickSecs       int     `json:"tick_secs"`
 	NotionalBuffer float64 `json:"min_notional_buffer"` // sized notional must be >= minNotional * buffer
+	FreeMarginPct  float64 `json:"free_margin_pct"`     // unused share of the capital cap; cannot go below 15
 }
 
 func (l *LiveConfig) normalize() {
@@ -60,6 +61,9 @@ func (l *LiveConfig) normalize() {
 	}
 	if l.NotionalBuffer < 1 {
 		l.NotionalBuffer = 1.02
+	}
+	if l.FreeMarginPct < liveHardFreeMarginPct {
+		l.FreeMarginPct = liveHardFreeMarginPct
 	}
 }
 
@@ -125,6 +129,10 @@ type LiveStatus struct {
 	LastError     string              `json:"last_error,omitempty"`
 	OrdersSent    int64               `json:"orders_sent"`
 	WouldBeOrders int                 `json:"would_be_orders"`
+	UsedMargin    float64             `json:"used_margin_usdt"`
+	MarginBudget  float64             `json:"margin_budget_usdt"`
+	FreeMargin    float64             `json:"free_margin_usdt"`
+	FreeMarginPct float64             `json:"free_margin_pct"`
 }
 
 // Live is the executor attached to a Desk.
@@ -145,6 +153,7 @@ type Live struct {
 	stopped   string
 	would     int
 	foreignOK map[string]bool
+	FeeRate   float64 // taker fee as a fraction, for the margin-budget fee reserve
 }
 
 // EnableLive attaches a live executor to d. dryRun true means no mutating request is ever made.
@@ -153,7 +162,14 @@ func (d *Desk) EnableLive(api LiveAPI, cfg LiveConfig, gate LiveGate, dryRun boo
 	if err := ValidateLive(d.C); err != nil {
 		return err
 	}
-	l := &Live{API: api, Cfg: cfg, DryRun: dryRun, Gate: gate, lg: d.logger, dir: d.C.path("state"), ops: d.C.OpsDir, foreignOK: map[string]bool{}}
+	fee := 0.0
+	if d.C != nil {
+		fee = d.C.FeeBps / 10000
+	}
+	if fee <= 0 {
+		fee = liveDefaultFeeRate
+	}
+	l := &Live{API: api, Cfg: cfg, DryRun: dryRun, Gate: gate, lg: d.logger, dir: d.C.path("state"), ops: d.C.OpsDir, foreignOK: map[string]bool{}, FeeRate: fee}
 	if b, err := os.ReadFile(l.statePath()); err == nil {
 		_ = json.Unmarshal(b, &l.st)
 	}
@@ -289,15 +305,19 @@ func (l *Live) equity(ctx context.Context, d *Desk) (float64, error) {
 
 // LivePlan is a fully rounded entry, ready to send or to log as would-be.
 type LivePlan struct {
-	Symbol   string
-	Side     string // long | short
-	Qty      float64
-	Notional float64
-	Lev      int
-	Stop     float64
-	Take     float64
-	Mark     float64
-	Scale    float64
+	Symbol    string
+	Side      string // long | short
+	Qty       float64
+	Notional  float64
+	Margin    float64
+	Lev       int
+	Stop      float64
+	Take      float64
+	Mark      float64
+	Scale     float64
+	LevRaised bool
+	QtyScaled bool
+	Note      string
 }
 
 func openSide(side string) string {
@@ -331,16 +351,55 @@ func (l *Live) Plan(ctx context.Context, d *Desk, sym, side string, paperNotiona
 	if err != nil {
 		return nil, fmt.Errorf("equity: %w", err)
 	}
-	return l.planCore(ctx, eq, sym, side, paperNotional, paperEq, mark, lev, stop, take)
+	return l.planCore(ctx, d, eq, sym, side, paperNotional, paperEq, mark, lev, stop, take)
 }
 
-func (l *Live) planCore(ctx context.Context, eq float64, sym, side string, paperNotional, paperEq, mark float64, lev int, stop, take float64) (*LivePlan, error) {
+func stCapital(l *Live) float64 {
+	if l.st.Capital > 0 {
+		return l.st.Capital
+	}
+	return l.Cfg.CapitalCapUSDT
+}
+
+func (l *Live) capitalForBudget(eq float64) float64 {
+	cap := l.Cfg.CapitalCapUSDT
+	if l.st.Capital > 0 && l.st.Capital < cap {
+		cap = l.st.Capital
+	}
+	if eq > 0 && eq < cap {
+		cap = eq
+	}
+	return cap
+}
+
+func (l *Live) usedInitialMargin(d *Desk) float64 {
+	used := 0.0
+	seen := map[string]bool{}
+	if d != nil && d.B != nil {
+		for sym, p := range d.B.Positions {
+			if p == nil {
+				continue
+			}
+			used += p.Margin
+			seen[sym] = true
+		}
+	}
+	for sym, p := range l.st.Ours {
+		if p == nil || seen[sym] || p.Lev <= 0 {
+			continue
+		}
+		used += p.Qty * p.Entry / float64(p.Lev)
+	}
+	return used
+}
+
+func (l *Live) planCore(ctx context.Context, d *Desk, eq float64, sym, side string, paperNotional, paperEq, mark float64, lev int, stop, take float64) (*LivePlan, error) {
 	rules, err := l.API.Rules(ctx, sym)
 	if err != nil {
-		return nil, fmt.Errorf("exchange rules for %s: %w", sym, err)
+		return nil, skip(SkipTestnetSymbol, "%s exchange rules: %v", sym, err)
 	}
 	if rules.Status != "TRADING" {
-		return nil, fmt.Errorf("%s status %s", sym, rules.Status)
+		return nil, skip(SkipTestnetSymbol, "%s status %s", sym, rules.Status)
 	}
 	if eq <= l.killEquity() {
 		return nil, fmt.Errorf("runner equity %.2f is at or below the kill level %.2f", eq, l.killEquity())
@@ -348,36 +407,40 @@ func (l *Live) planCore(ctx context.Context, eq float64, sym, side string, paper
 	if l.Gate.Testnet && !l.DryRun {
 		// The testnet has its own prices. Keep the entry's relative stop/target distances, size from the testnet mark.
 		tm, err := l.API.MarkPrice(ctx, sym)
-		if err != nil {
-			return nil, fmt.Errorf("testnet mark for %s: %w", sym, err)
+		if err != nil || tm <= 0 {
+			return nil, skip(SkipTestnetSymbol, "%s has no testnet mark: %v", sym, err)
 		}
 		stop, take, mark = tm*stop/mark, tm*take/mark, tm
 	}
-	capEq := math.Min(eq, l.Cfg.CapitalCapUSDT)
-	if l.st.Capital > 0 {
-		capEq = math.Min(capEq, l.st.Capital)
-	}
+	capEq := l.capitalForBudget(eq)
 	scale := 1.0
-	if paperEq > capEq {
+	if paperEq > capEq && paperEq > 0 {
 		scale = capEq / paperEq
 	}
 	notional := paperNotional * scale
-	qty := FloorToStep(notional/mark, rules.Step)
-	if qty < rules.MinQty || qty <= 0 {
-		return nil, fmt.Errorf("%s qty %.8g below minQty %.8g (notional %.2f): skipped, not upsized", sym, qty, rules.MinQty, notional)
-	}
-	if rules.MaxQty > 0 && qty > rules.MaxQty {
-		return nil, fmt.Errorf("%s qty %.8g above max market qty %.8g", sym, qty, rules.MaxQty)
-	}
-	realNotional := qty * mark
-	if realNotional < rules.MinNotional*l.Cfg.NotionalBuffer {
-		return nil, fmt.Errorf("%s notional %.2f below min notional %.2f: skipped, not upsized", sym, realNotional, rules.MinNotional)
-	}
 	if lev > l.Cfg.MaxLeverage {
 		lev = l.Cfg.MaxLeverage
 	}
 	if lev < 1 {
 		lev = 1
+	}
+	maxLev := l.Cfg.MaxLeverage
+	if br, err := l.API.MaxLeverage(ctx, sym); err == nil && br > 0 && br < maxLev {
+		maxLev = br
+	}
+	if maxLev < 1 {
+		maxLev = 1
+	}
+	capital := capEq
+	if capital <= 0 {
+		capital = l.Cfg.CapitalCapUSDT
+	}
+	budget := marginBudget(capital, l.Cfg.FreeMarginPct)
+	used := l.usedInitialMargin(d)
+	remain := budget - used
+	fit, serr := fitMargin(notional, mark, lev, maxLev, remain, rules.MinNotional, rules.MinQty, rules.MaxQty, rules.Step, l.FeeRate, l.Cfg.NotionalBuffer)
+	if serr != nil {
+		return nil, serr
 	}
 	tick := rules.Tick
 	if tick > 0 {
@@ -405,11 +468,13 @@ func (l *Live) planCore(ctx context.Context, eq float64, sym, side string, paper
 		if err != nil {
 			return nil, fmt.Errorf("account: %w", err)
 		}
-		if need := realNotional / float64(lev) * 1.1; acct.Available < need {
-			return nil, fmt.Errorf("available balance %.2f below the margin needed %.2f", acct.Available, need)
+		// Exchange available is a second ceiling; the 150 cap budget is already applied and is not loosened by a larger wallet.
+		if acct.Available < fit.Margin*1.02 {
+			return nil, skip(SkipMargin, "exchange available %.2f is below the planned margin %.2f", acct.Available, fit.Margin)
 		}
 	}
-	return &LivePlan{Symbol: sym, Side: side, Qty: qty, Notional: realNotional, Lev: lev, Stop: stop, Take: take, Mark: mark, Scale: scale}, nil
+	return &LivePlan{Symbol: sym, Side: side, Qty: fit.Qty, Notional: fit.Notional, Margin: fit.Margin, Lev: fit.Lev,
+		Stop: stop, Take: take, Mark: mark, Scale: scale, LevRaised: fit.LevRaised, QtyScaled: fit.QtyScaled, Note: fit.Note}, nil
 }
 
 // Execute sends (or, in DRY_RUN, logs) the entry: isolated margin, leverage, market order, stop, take.
@@ -418,10 +483,10 @@ func (l *Live) Execute(ctx context.Context, p *LivePlan) error {
 	id := fmt.Sprintf("gd%d", time.Now().UnixMilli())
 	if l.DryRun {
 		l.would++
-		l.logf("DRY_RUN would OPEN %s %s qty=%s notional=%.2f lev=%dx isolated stop=%s take=%s (paper scale %.3f)", p.Symbol, p.Side,
-			FormatDecimals(p.Qty, 1e-8), p.Notional, p.Lev, trimF(p.Stop), trimF(p.Take), p.Scale)
+		l.logf("DRY_RUN would OPEN %s %s qty=%s notional=%.2f margin=%.2f lev=%dx isolated stop=%s take=%s (paper scale %.3f)%s", p.Symbol, p.Side,
+			FormatDecimals(p.Qty, 1e-8), p.Notional, p.Margin, p.Lev, trimF(p.Stop), trimF(p.Take), p.Scale, noteSuffix(p.Note))
 		l.event(l.ordersLog(), map[string]any{"event": "would_open", "symbol": p.Symbol, "side": p.Side, "qty": p.Qty, "notional": round(p.Notional, 2),
-			"lev": p.Lev, "stop": p.Stop, "take": p.Take, "mark": p.Mark})
+			"margin": round(p.Margin, 2), "lev": p.Lev, "stop": p.Stop, "take": p.Take, "mark": p.Mark, "note": p.Note})
 		return nil
 	}
 	if err := l.API.SetIsolated(ctx, p.Symbol); err != nil {
@@ -444,8 +509,8 @@ func (l *Live) Execute(ctx context.Context, p *LivePlan) error {
 	lp := &LivePos{Side: p.Side, Qty: fill.Qty, Entry: fill.AvgPrice, Lev: lev, Stop: p.Stop, Take: p.Take, OpenedMS: time.Now().UnixMilli(), EntryID: fill.OrderID}
 	l.st.Ours[p.Symbol] = lp
 	l.save()
-	l.logf("OPENED %s %s qty=%g avg=%g lev=%dx order=%d", p.Symbol, p.Side, fill.Qty, fill.AvgPrice, lev, fill.OrderID)
-	l.event(l.ordersLog(), map[string]any{"event": "open", "symbol": p.Symbol, "side": p.Side, "qty": fill.Qty, "avg": fill.AvgPrice, "order_id": fill.OrderID, "lev": lev})
+	l.logf("OPENED %s %s qty=%g avg=%g margin=%.2f lev=%dx order=%d%s", p.Symbol, p.Side, fill.Qty, fill.AvgPrice, p.Margin, lev, fill.OrderID, noteSuffix(p.Note))
+	l.event(l.ordersLog(), map[string]any{"event": "open", "symbol": p.Symbol, "side": p.Side, "qty": fill.Qty, "avg": fill.AvgPrice, "order_id": fill.OrderID, "lev": lev, "margin": round(p.Margin, 2), "note": p.Note})
 	slID, err := l.API.StopOrder(ctx, p.Symbol, closeSideOf(p.Side), "STOP_MARKET", p.Stop, id+"s")
 	if err != nil {
 		l.logf("ERROR stop order for %s failed (%v): closing the position now", p.Symbol, err)
@@ -699,8 +764,12 @@ func (d *Desk) liveReconcile(ctx context.Context, now time.Time) {
 
 func (l *Live) writeStatus(d *Desk) {
 	eq, _ := d.B.Equity(d.B.Marks)
+	cap := stCapital(l)
+	budget := marginBudget(cap, l.Cfg.FreeMarginPct)
+	used := l.usedInitialMargin(d)
 	st := LiveStatus{At: time.Now().UTC().Format(time.RFC3339), Mode: l.modeName(), Capital: l.st.Capital, KillEquity: l.killEquity(),
-		RunnerEquity: round(l.runnerEq, 2), PaperEquity: round(eq, 2), Positions: l.st.Ours, Stopped: l.stopped, LastError: l.lastErr, WouldBeOrders: l.would}
+		RunnerEquity: round(l.runnerEq, 2), PaperEquity: round(eq, 2), Positions: l.st.Ours, Stopped: l.stopped, LastError: l.lastErr, WouldBeOrders: l.would,
+		UsedMargin: round(used, 2), MarginBudget: round(budget, 2), FreeMargin: round(budget-used, 2), FreeMarginPct: l.Cfg.FreeMarginPct}
 	if l.DryRun && st.Capital == 0 {
 		st.Capital = l.Cfg.CapitalCapUSDT
 	}
@@ -755,8 +824,28 @@ func DemoPlan(ctx context.Context, api LiveAPI, c *Config, sym, side string, slP
 		stop, take = mark*(1-slPct/100), mark*(1+2*slPct/100)
 	}
 	d := &Desk{C: c, logger: log.New(os.Stderr, "", 0)}
-	l := &Live{API: api, Cfg: c.Live, DryRun: true, lg: d.logger}
+	l := &Live{API: api, Cfg: c.Live, DryRun: true, lg: d.logger, FeeRate: liveDefaultFeeRate}
+	if c.FeeBps > 0 {
+		l.FeeRate = c.FeeBps / 10000
+	}
 	l.Cfg.normalize()
 	l.st.Capital = l.Cfg.CapitalCapUSDT
-	return l.planCore(ctx, equity, sym, side, notional, equity, mark, lev, stop, take)
+	return l.planCore(ctx, d, equity, sym, side, notional, equity, mark, lev, stop, take)
+}
+
+func noteSuffix(note string) string {
+	if note == "" {
+		return ""
+	}
+	return " [" + note + "]"
+}
+
+func (l *Live) logSkip(sym string, err error) {
+	se := isSkip(err)
+	code, msg := "skipped", err.Error()
+	if se != nil {
+		code, msg = se.Code, se.Msg
+	}
+	l.logf("%s %s: %s", code, sym, msg)
+	l.event(l.ordersLog(), map[string]any{"event": code, "symbol": sym, "reason": msg})
 }
