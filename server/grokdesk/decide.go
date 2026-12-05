@@ -365,10 +365,37 @@ func (d *Desk) execEntry(ctx context.Context, p PendingEntry) {
 		side = "short"
 	}
 	now := time.Now().UTC()
+	var lp *LivePlan
+	if d.Live != nil {
+		if d.M.Sources["premium"] != "binance" {
+			fail("live: mark price did not come from Binance (%s)", d.M.Sources["premium"])
+			return
+		}
+		var perr error
+		if lp, perr = d.Live.Plan(ctx, d, dc.Symbol, side, notional, eq, mark, lev, stop, take); perr != nil {
+			d.Live.logSkip(dc.Symbol, perr)
+			fail("live: %v", perr)
+			return
+		}
+		// Shadow books the live plan only: same qty/lev/stops, or nothing if Plan skipped.
+		notional, lev, stop, take, mark = lp.Notional, lp.Lev, lp.Stop, lp.Take, lp.Mark
+		if lp.Note != "" {
+			notes += " " + lp.Note
+		}
+	}
 	pos, err := d.B.Open(dc.Symbol, side, notional, mark, lev, stop, take, now.UnixMilli())
 	if err != nil {
 		fail("broker: %v", err)
 		return
+	}
+	if lp != nil {
+		if lerr := d.Live.Execute(ctx, lp); lerr != nil {
+			d.Live.fail(lerr)
+			d.logf("live entry for %s failed: %v", dc.Symbol, lerr)
+			d.closePos(dc.Symbol, mark, now.UnixMilli(), "live_entry_failed")
+			fail("live entry failed: %v", lerr)
+			return
+		}
 	}
 	m := &PosMeta{PeakPrice: pos.Entry, Confidence: conf, Reason: trunc(dc.Reason, 200), RequestID: p.RequestID,
 		OpenedAt: pos.OpenTime, LastBar: pos.OpenTime - pos.OpenTime%barMS}

@@ -5,13 +5,13 @@ import { CompareChart, RANGES, valueAt, type Range } from '@/components/charts'
 import { Sparkline } from '@/components/charts'
 import { BorderBeam } from '@/components/ui/border-beam'
 import { Badge, Card, Dot, Progress, Segmented, SectionTitle } from '@/components/ui/primitives'
-import { MODES, baseOf, colorOf, curveFor, curveOf, firstActivity, freshOf, isWaiting, maxDD, nf, pctNow, pctOf, sgn, shortName, tone, useEquityMode, type Desk, type Snapshot } from '@/lib/data'
+import { MODES, baseOf, colorOf, curveFor, curveOf, firstActivity, freshOf, isLive, isWaiting, liveDesks, liveModeOf, maxDD, nf, paperDesks, pctNow, pctOf, sgn, shortName, tone, useEquityMode, type Desk, type Snapshot } from '@/lib/data'
 import { onLink } from '@/lib/router'
 import { cn } from '@/lib/utils'
 
 export function useRanked(snap: Snapshot) {
   return useMemo(() => {
-    const ok = snap.desks.filter((d) => !d.error && d.account)
+    const ok = paperDesks(snap.desks).filter((d) => !d.error && d.account)
     return [...ok].sort((a, b) => (pctOf(b) ?? -1e9) - (pctOf(a) ?? -1e9))
   }, [snap])
 }
@@ -66,7 +66,7 @@ export function RaceChart({ snap, compact }: { snap: Snapshot; compact?: boolean
       <div className="px-3 pt-3"><Segmented id="race-mode" value={mode} options={MODES} onChange={setMode} className="w-full justify-between" /></div>
       <div className="mt-2">
         <ChartReveal>
-          <CompareChart snap={snap} desks={snap.desks} range={range} mode={mode} goal={goal} hidden={hidden} onScrub={setScrubT} height={compact ? 230 : 280} />
+          <CompareChart snap={snap} desks={paperDesks(snap.desks)} range={range} mode={mode} goal={goal} hidden={hidden} onScrub={setScrubT} height={compact ? 230 : 280} />
         </ChartReveal>
       </div>
       <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 px-2 pb-3 pt-2 @lg:grid-cols-3 @3xl:grid-cols-4">
@@ -155,7 +155,8 @@ export function Overview({ snap, now, dual, activeId }: { snap: Snapshot; now: n
   const pulses = usePulses(snap)
   const reduce = useReducedMotion()
   const idx = (d: Desk) => snap.desks.indexOf(d)
-  const bad = snap.desks.filter((d) => d.error || !d.account)
+  const bad = paperDesks(snap.desks).filter((d) => d.error || !d.account)
+  const live = liveDesks(snap.desks)
   const freshly = (id: string) => (pulses[id] || 0) > Date.now() - 2500
   const stag = (k: number) => (reduce ? 0 : 0.04 * k)
   return (
@@ -170,7 +171,7 @@ export function Overview({ snap, now, dual, activeId }: { snap: Snapshot; now: n
         </>
       )}
       <SectionTitle>Standings</SectionTitle>
-      <p className="px-1 pb-2 text-[12px] text-zinc-500">Equity incl. unrealized, vs 1,000 start</p>
+      <p className="px-1 pb-2 text-[12px] text-zinc-500">Paper desks only. Equity incl. unrealized, vs each desk&apos;s 1,000 start. The real-money test is listed separately and is not in this total.</p>
       <Card className="p-1">
         {ranked.map((d, k) => <DeskRow key={d.id} d={d} snap={snap} now={now} rank={k + 1} i={idx(d)} active={activeId === d.id} pulse={freshly(d.id)} delay={stag(k)} />)}
         {bad.map((d) => (
@@ -179,7 +180,49 @@ export function Overview({ snap, now, dual, activeId }: { snap: Snapshot; now: n
           </a>
         ))}
       </Card>
-      <p className="px-1 pt-3 text-[12px] leading-relaxed text-zinc-600">Each desk is its own 1,000 USDT paper pool racing to 2,000. Paper trading only, read-only. Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" className="underline underline-offset-4">TradingView</a>.</p>
+      {live.length > 0 && (
+        <>
+          <SectionTitle>Real-money test</SectionTitle>
+          <p className="px-1 pb-2 text-[12px] text-zinc-500">Not part of the paper standings or the combined paper total. Read-only; no controls. Equity vs a 150 USDT start.</p>
+          <Card className="p-1">
+            {live.map((d, k) => <LiveRow key={d.id} d={d} snap={snap} now={now} i={idx(d)} active={activeId === d.id} pulse={freshly(d.id)} delay={stag(k)} />)}
+          </Card>
+        </>
+      )}
+      <p className="px-1 pt-3 text-[12px] leading-relaxed text-zinc-600">Each paper desk is its own 1,000 USDT paper pool racing to 2,000. The real-money test is separate. Read-only. Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" className="underline underline-offset-4">TradingView</a>.</p>
     </div>
   )
 }
+
+function LiveRow({ d, snap, now, i, active, pulse, delay = 0 }: { d: Desk; snap: Snapshot; now: number; i: number; active?: boolean; pulse?: boolean; delay?: number }) {
+  const p = pctOf(d)
+  const mode = liveModeOf(d)
+  const f = freshOf(d, snap, now)
+  return (
+    <motion.a
+      href={'/grokdesk/' + encodeURIComponent(d.id)}
+      onClick={onLink}
+      initial={delay ? { opacity: 0, y: 6 } : false}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.25, delay }}
+      className={cn('flex min-h-14 items-center gap-3 rounded-lg px-3 text-sm transition-colors hover:bg-white/5', active && 'bg-white/5', pulse && 'ring-1 ring-amber-400/40')}
+    >
+      <Dot live={f.live} />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="truncate font-medium text-zinc-200">{d.label || shortName(d)}</span>
+          {mode && <Badge tone={mode === 'LIVE' ? 'bad' : mode === 'TESTNET' ? 'warn' : 'neutral'}>{mode}</Badge>}
+          {f.flag && <Badge tone="bad">{f.flag}</Badge>}
+          {d.error && <Badge tone="bad">no data</Badge>}
+        </div>
+        <div className="text-[12px] text-zinc-500">{d.account?.open_positions ?? 0} open · {d.account?.closed_trades ?? 0} closed · fees {nf(d.account?.fees_paid, 2)}</div>
+      </div>
+      <div className="text-right">
+        <div className={cn('num text-[15px] font-semibold', tone(p))}>{sgn(p, 2, '%')}</div>
+        <div className="num text-[12px] text-zinc-500">{nf(d.account?.equity, 2)} / {nf(d.account?.initial_equity, 0)}</div>
+      </div>
+      <ChevronRight className="size-4 text-zinc-600" />
+    </motion.a>
+  )
+}
+

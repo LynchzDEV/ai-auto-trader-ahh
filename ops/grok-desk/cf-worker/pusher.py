@@ -144,7 +144,9 @@ def desk_snapshot(e):
             v["trade_list"] = []
         past.append(v)
     rules = cfg.get("rules") or {}
-    return {"id": e["id"], "label": e.get("label", e["id"]), "color": e.get("color"), "desk": o.get("desk"), "generated_at": o.get("generated_at"),
+    return {"id": e["id"], "label": o.get("label") or e.get("label", e["id"]), "color": e.get("color"), "desk": o.get("desk"), "generated_at": o.get("generated_at"),
+            "kind": o.get("kind") or e.get("kind") or "paper", "live_mode": o.get("live_mode") or (o.get("status") or {}).get("live_mode"),
+            "binance_env": o.get("binance_env") or (o.get("status") or {}).get("binance_env"),
             "strategy": rules.get("name"), "legs": [l.get("name") for l in rules.get("legs") or []],
             "account": acct, "status": o.get("status"), "positions": o.get("positions") or [], "trades": trades[-100:], "closed_trades_version": len(trades),
             "equity_curve": curve, "realized_curve": rcurve, "version": cur, "versions": past}

@@ -36,6 +36,9 @@ type Desk struct {
 	nextCycle time.Time
 
 	btcTrendC btcTrendCache
+
+	// Live is set only by cmd/grokdesk-live (real-money test runner); nil in every paper desk.
+	Live *Live
 }
 
 // Open loads config-independent runtime pieces: ledger, state, market client.
@@ -88,6 +91,11 @@ func (d *Desk) Run(ctx context.Context) error {
 	defer d.Store.Close()
 	d.nextCycle = time.Now()
 	for ctx.Err() == nil {
+		d.liveTick(ctx, false)
+		if d.Live != nil && d.Live.stopped != "" {
+			d.persist()
+			return nil
+		}
 		if !time.Now().Before(d.nextCycle) {
 			if err := d.Cycle(ctx); err != nil {
 				d.logf("cycle error: %v", err)
@@ -172,6 +180,10 @@ func (d *Desk) Cycle(ctx context.Context) error {
 	now := time.Now().UTC()
 	if killSet(d.C.KillFile) {
 		d.B.Killed = true
+	}
+	d.liveTick(ctx, true)
+	if d.Live != nil && d.Live.stopped != "" {
+		return nil
 	}
 	if err := d.M.RefreshUniverse(ctx); err != nil {
 		d.logf("universe: %v", err)
@@ -285,6 +297,7 @@ func (d *Desk) closePos(sym string, px float64, ts int64, reason string) {
 		d.logf("ERROR close %s: %v", sym, err)
 		return
 	}
+	d.liveExit(context.Background(), sym, reason)
 	delete(d.S.Meta, sym)
 	delete(d.S.NextFunding, sym)
 	d.logf("CLOSED %s %s reason=%s entry=%.6g exit=%.6g net=%.2f", sym, tr.Side, reason, tr.Entry, tr.Exit, tr.NetPnL)
@@ -324,6 +337,7 @@ func (d *Desk) managePosition(sym string, closed []feed.Candle, now time.Time) {
 				d.B.Trades[len(d.B.Trades)-1].Reason = tr.Reason
 			}
 			d.logf("CLOSED %s intrabar reason=%s net=%.2f", sym, tr.Reason, tr.NetPnL)
+			d.liveExit(context.Background(), sym, tr.Reason)
 			delete(d.S.Meta, sym)
 			delete(d.S.NextFunding, sym)
 			return
