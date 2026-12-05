@@ -163,6 +163,9 @@ func (d *Desk) preCheckEntry(dc Decision) error {
 	if _, ok := d.B.Positions[dc.Symbol]; ok {
 		return fmt.Errorf("position already open on %s (CLOSE first)", dc.Symbol)
 	}
+	if set := tradableSet(); set != nil && !set[dc.Symbol] {
+		return fmt.Errorf("%s is not a TRADING USDT-M perpetual on Binance", dc.Symbol)
+	}
 	if _, ok := d.prem[dc.Symbol]; !ok {
 		return fmt.Errorf("%s is not a tradable USDT perpetual on the data source", dc.Symbol)
 	}

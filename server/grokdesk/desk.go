@@ -34,6 +34,8 @@ type Desk struct {
 	tradesLog int
 	lastSHA   string
 	nextCycle time.Time
+
+	btcTrendC btcTrendCache
 }
 
 // Open loads config-independent runtime pieces: ledger, state, market client.
@@ -171,9 +173,13 @@ func (d *Desk) Cycle(ctx context.Context) error {
 	if killSet(d.C.KillFile) {
 		d.B.Killed = true
 	}
+	if err := d.M.RefreshUniverse(ctx); err != nil {
+		d.logf("universe: %v", err)
+	}
 	if err := d.refreshPremium(ctx); err != nil {
 		return fmt.Errorf("premium index: %w", err)
 	}
+	d.markoutNonBinance(ctx, now)
 	// At each new 15m close the scanner ranking is refreshed first (one ticker call in plain mode), so the
 	// rules see the coins that are hot right now. Backtest: a ranking 1h stale cut the edge to a fraction
 	// (research/overhaul/../r3 lag.log); a fresh one at the close matches the research universe.

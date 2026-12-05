@@ -70,6 +70,8 @@ type RulesConfig struct {
 	StaleSecs map[string]int `json:"stale_secs,omitempty"`
 	// ScanAtClose refreshes the scanner ranking at every 15m close right before the rules run.
 	ScanAtClose bool `json:"scan_at_close,omitempty"`
+	// BTCTrend scales risk by BTC's trailing return (AT-22). nil / enabled=false = no change.
+	BTCTrend *BTCTrendSize `json:"btc_trend_size,omitempty"`
 }
 
 // ruleIntervals lists the intervals used by the legs, 15m first.
@@ -532,6 +534,8 @@ func (d *Desk) ruleEntry(ctx context.Context, s RuleSignal, barClose int64, now 
 	if risk <= 0 {
 		risk = rc.RiskPct
 	}
+	btcMult, btcNote := d.btcTrendMult(ctx, s.Signal)
+	risk *= btcMult
 	notional := eq * risk / sl
 	maxMargin := eq * math.Min(rc.MaxMarginPct, st.MaxPositionPct) / 100
 	lev := int(math.Ceil(notional / maxMargin))
@@ -549,6 +553,9 @@ func (d *Desk) ruleEntry(ctx context.Context, s RuleSignal, barClose int64, now 
 	dc := Decision{Symbol: s.Symbol, Action: s.Signal, Confidence: 99, Leverage: lev, SizePct: round(size, 3),
 		SLPct: sl, TPPct: float64(s.TPPct),
 		Reason: fmt.Sprintf("%s/%s: wick %.2f/%.2f ATR, vol %.1fx, rsi %.1f, close_pos %.2f", rc.Name, s.Leg, s.LowWick, s.UpWick, s.VolRatio, s.RSI, s.ClosePos)}
+	if btcNote != "" {
+		dc.Reason += "; " + btcNote
+	}
 	if s.TrailDst > 0 {
 		dc.Trailing = &Trail{ActivatePct: float64(s.TrailAct), DistancePct: float64(s.TrailDst)}
 	}
@@ -566,7 +573,11 @@ func (d *Desk) ruleEntry(ctx context.Context, s RuleSignal, barClose int64, now 
 	if s.HoldMins > 0 {
 		m.HoldUntil = pos.OpenTime + int64(float64(s.HoldMins)*60000)
 	}
-	return fmt.Sprintf("executed %s risk %.2f%% %dx size %.1f%% sl %.2f%% tp %.2f%% trail %.2f/%.2f%% hold %.0fm", s.Leg, risk, lev, size, sl, float64(s.TPPct), float64(s.TrailAct), float64(s.TrailDst), float64(s.HoldMins))
+	out := fmt.Sprintf("executed %s risk %.2f%% %dx size %.1f%% sl %.2f%% tp %.2f%% trail %.2f/%.2f%% hold %.0fm", s.Leg, risk, lev, size, sl, float64(s.TPPct), float64(s.TrailAct), float64(s.TrailDst), float64(s.HoldMins))
+	if btcNote != "" {
+		out += " [" + btcNote + "]"
+	}
+	return out
 }
 
 // RulesScan evaluates the rule now without trading (diagnostics).
