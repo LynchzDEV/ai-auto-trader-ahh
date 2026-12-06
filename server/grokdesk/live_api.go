@@ -333,6 +333,35 @@ func (c *LiveClient) Rules(ctx context.Context, sym string) (SymRules, error) {
 	return r, nil
 }
 
+// TradableSet is the set of PERPETUAL symbols the order host lists as TRADING (exchangeInfo, cached 6h).
+func (c *LiveClient) TradableSet(ctx context.Context) (map[string]bool, error) {
+	c.mu.Lock()
+	fresh := time.Since(c.rulesAt) < 6*time.Hour && c.rules != nil
+	c.mu.Unlock()
+	if !fresh {
+		b, err := c.do(ctx, http.MethodGet, "/fapi/v1/exchangeInfo", nil, false, false, false)
+		if err != nil {
+			return nil, err
+		}
+		m, err := parseRules(b)
+		if err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		c.rules, c.rulesAt = m, time.Now()
+		c.mu.Unlock()
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := map[string]bool{}
+	for sym, r := range c.rules {
+		if r.Status == "TRADING" && (r.ContractType == "" || r.ContractType == "PERPETUAL") {
+			out[sym] = true
+		}
+	}
+	return out, nil
+}
+
 func parseRules(b []byte) (map[string]SymRules, error) {
 	var info struct {
 		Symbols []struct {

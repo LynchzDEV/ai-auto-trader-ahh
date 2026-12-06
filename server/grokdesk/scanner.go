@@ -29,6 +29,15 @@ func (d *Desk) scan(ctx context.Context) error {
 		excl[strings.ToUpper(s)] = true
 	}
 	d.tick = map[string]Ticker{}
+	var tradable map[string]bool
+	if d.Tradable != nil {
+		if m, err := d.Tradable(ctx); err != nil {
+			d.logf("scanner: order-exchange symbol list unavailable, ranking unfiltered: %v", err)
+		} else {
+			tradable = m
+		}
+	}
+	dropped := 0
 	type row struct {
 		t     Ticker
 		rng   float64
@@ -44,6 +53,10 @@ func (d *Desk) scan(ctx context.Context) error {
 			continue
 		}
 		if _, ok := d.prem[t.Symbol]; !ok {
+			continue
+		}
+		if tradable != nil && !tradable[t.Symbol] {
+			dropped++
 			continue
 		}
 		r := &row{t: t, rng: (t.High - t.Low) / t.Low * 100}
@@ -109,7 +122,11 @@ func (d *Desk) scan(ctx context.Context) error {
 		}
 	}
 	d.S.Scanner = ScannerState{UpdatedMS: time.Now().UnixMilli(), Universe: len(rows), Ranking: rank, Selected: selected}
-	d.logf("scanner: universe=%d selected=%v", len(rows), selected)
+	if tradable != nil {
+		d.logf("scanner: universe=%d (dropped %d not tradable on the order exchange) selected=%v", len(rows), dropped, selected)
+	} else {
+		d.logf("scanner: universe=%d selected=%v", len(rows), selected)
+	}
 	return nil
 }
 

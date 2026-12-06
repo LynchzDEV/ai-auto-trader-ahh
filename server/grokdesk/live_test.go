@@ -649,7 +649,7 @@ func TestTestnetGateNeedsNoLiveGoButNeedsDryRunOff(t *testing.T) {
 
 func TestTestnetRebasesStopsOnTestnetMark(t *testing.T) {
 	f := newFake()
-	f.testMark = 50 // testnet price is half of production
+	f.testMark = 101 // testnet price is 1% above production
 	d, _ := liveDesk(t, f, false)
 	l := d.Live
 	l.Gate.Testnet = true
@@ -657,8 +657,20 @@ func TestTestnetRebasesStopsOnTestnetMark(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if math.Abs(p.Stop-48.5) > 0.011 || math.Abs(p.Take-52.5) > 0.011 || p.Mark != 50 || p.Qty != 4.5 {
+	if math.Abs(p.Stop-97.97) > 0.011 || math.Abs(p.Take-106.05) > 0.011 || p.Mark != 101 {
 		t.Fatalf("not rebased: %+v", p)
+	}
+}
+
+func TestTestnetSkipsDivergedMark(t *testing.T) {
+	f := newFake()
+	f.testMark = 50 // testnet price is half of production: stops would sit on another market
+	d, _ := liveDesk(t, f, false)
+	l := d.Live
+	l.Gate.Testnet = true
+	_, err := l.Plan(context.Background(), d, "XUSDT", "long", 225, 150, 100, 10, 97, 105)
+	if err == nil || !strings.Contains(err.Error(), "away from production") {
+		t.Fatalf("diverged testnet mark should skip: %v", err)
 	}
 }
 

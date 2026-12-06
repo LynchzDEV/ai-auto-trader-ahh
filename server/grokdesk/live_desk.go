@@ -29,6 +29,8 @@ const (
 	LiveHardCapitalCapUSDT = 150.0
 	LiveHardMaxLeverage    = 10
 	liveHardKillFraction   = 0.70 // kill when runner equity <= 70% of capital (-30%)
+	// testnet entries are skipped when the testnet mark is this far from the production signal price
+	liveTestnetMaxDivergence = 0.02
 )
 
 // LiveConfig is desk.json "live". Omitted/zero fields take the safe defaults.
@@ -409,6 +411,9 @@ func (l *Live) planCore(ctx context.Context, d *Desk, eq float64, sym, side stri
 		tm, err := l.API.MarkPrice(ctx, sym)
 		if err != nil || tm <= 0 {
 			return nil, skip(SkipTestnetSymbol, "%s has no testnet mark: %v", sym, err)
+		}
+		if mark > 0 && math.Abs(tm/mark-1) > liveTestnetMaxDivergence {
+			return nil, skip(SkipTestnetSymbol, "%s testnet mark %.8g is %.1f%% away from production %.8g", sym, tm, (tm/mark-1)*100, mark)
 		}
 		stop, take, mark = tm*stop/mark, tm*take/mark, tm
 	}

@@ -39,6 +39,11 @@ type Desk struct {
 
 	// Live is set only by cmd/grokdesk-live (real-money test runner); nil in every paper desk.
 	Live *Live
+
+	// Tradable, when set, limits the scanner to symbols the order exchange lists as TRADING
+	// (the testnet lists fewer coins than production). The top-N is filled from the next
+	// tradable coins. An error leaves the ranking unfiltered for that scan.
+	Tradable func(ctx context.Context) (map[string]bool, error)
 }
 
 // Open loads config-independent runtime pieces: ledger, state, market client.

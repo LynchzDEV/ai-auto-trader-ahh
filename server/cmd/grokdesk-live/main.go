@@ -221,6 +221,10 @@ func main() {
 			fatal(err)
 		}
 		d.Live.Sent = client.Sent.Load
+		if !dry && testnet {
+			// The testnet lists fewer coins: the scanner ranks only coins tradable there.
+			d.Tradable = client.TradableSet
+		}
 		if err := d.Live.Preflight(ctx, d); err != nil {
 			fatal(err)
 		}
