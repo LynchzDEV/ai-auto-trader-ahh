@@ -29,7 +29,8 @@
       "BTCDOMUSDT"
     ],
     "max_request_symbols": 24,
-    "score_mode": "plain"
+    "score_mode": "plain",
+    "order_exchange_only": false
   },
   "caps": {
     "max_leverage": 10,
@@ -37,7 +38,7 @@
     "max_positions": 10,
     "max_risk_per_trade_pct": 25,
     "daily_loss_pct": 30,
-    "max_drawdown_pct": 30,
+    "max_drawdown_pct": 45,
     "min_sl_pct_floor": 0.5,
     "max_tp_pct": 100,
     "max_decision_ttl_mins": 30
@@ -64,7 +65,7 @@
   },
   "rules": {
     "enabled": true,
-    "name": "w5_wide_3pct_at25",
+    "name": "hf_mirror_strict2x",
     "risk_pct": 3.0,
     "max_margin_pct": 15,
     "min_bars": 220,
@@ -79,6 +80,20 @@
     },
     "scan_at_close": true,
     "legs": [
+      {
+        "name": "W5_strict_x2",
+        "interval": "5m",
+        "side": "both",
+        "wick_atr": 3.0,
+        "vol_ratio": 10,
+        "rsi_offset": 10,
+        "sl_atr": 4,
+        "rr": 2,
+        "trail_act_r": 0,
+        "trail_dist_r": 0,
+        "hold_mins": 480,
+        "risk_pct": 6.0
+      },
       {
         "name": "W5_wick_fade",
         "interval": "5m",
@@ -106,5 +121,13 @@
     "min_notional_buffer": 1.02,
     "free_margin_pct": 15
   },
-  "_doc": "Desk C live runner config. Rules/legs/scanner/settings are copied from the paper 'fast' desk (High Risk + Frequent (wide)), sha256 of the source desk.json 4dc8fc2f...; changed: name, db_path (shadow ledger), initial_equity 150, fee_bps 5 (Binance taker), base_url fapi.binance.com, caps.max_drawdown_pct 30, live block, free_margin_pct 15 (margin budget inside the 150 cap, independent of wallet size)."
+  "_doc": "Desk C live runner config. Rules/legs/scanner/settings are copied from the paper 'fast' desk (High Risk + Frequent (wide)), sha256 of the source desk.json 4dc8fc2f...; changed: name, db_path (shadow ledger), initial_equity 150, fee_bps 5 (Binance taker), base_url fapi.binance.com, caps.max_drawdown_pct 30, live block, free_margin_pct 15 (margin budget inside the 150 cap, independent of wallet size). Dec 6 2026 (testnet goal 150->300): mirror of the paper fast desk's open book (box pushes state/mirror.json every 15 s; copy new positions at the same notional share of equity and absolute stop/target, close when the source closes), W5_strict_x2 leg first (wick>=3 ATR entries of the same H+F rule at 6% risk; the 2.5-3 ATR remainder stays at 3%), caps.max_drawdown_pct 45 (live hard kill <=105 unchanged), full production scanner ranking (order_exchange_only false; untradable coins are skipped at the order step).",
+  "mirror": {
+    "enabled": true,
+    "file": "state/mirror.json",
+    "max_stale_secs": 90,
+    "max_age_mins": 2880,
+    "max_notional_share": 2.5,
+    "every_secs": 15
+  }
 }

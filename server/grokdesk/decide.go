@@ -319,7 +319,7 @@ func (d *Desk) execEntry(ctx context.Context, p PendingEntry) {
 	}
 	if tpPct > 0 {
 		tpPct = clamp(tpPct, s.MinTPPct, d.C.Caps.MaxTPPct)
-		if s.MinRiskReward > 0 && tpPct/slPct+1e-9 < s.MinRiskReward {
+		if !dc.Mirror && s.MinRiskReward > 0 && tpPct/slPct+1e-9 < s.MinRiskReward {
 			fail("risk/reward %.2f (tp %.2f%% / sl %.2f%%) below min %.2f", tpPct/slPct, tpPct, slPct, s.MinRiskReward)
 			return
 		}

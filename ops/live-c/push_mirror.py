@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Push the paper fast desk's open book (High Risk + Frequent) to the live-c runner as state/mirror.json.
+
+Runs on the box. Reads the fast desk's SQLite ledger read-only and writes positions + equity over SSH
+(desk user, identity file path only; no keys or tokens are sent). The runner copies new source positions
+and closes mirrored ones when they leave a fresh book; a stale file (box or SSH down) changes nothing.
+"""
+import json, os, sqlite3, subprocess, time, datetime
+
+DB = os.environ.get("MIRROR_DB", "/home/box/ahh-ops/grok-desk/fast/state/paper-fast.db")
+HOST = os.environ.get("LIVE_C_SSH_HOST", "desk@202.182.127.100")
+KEY = os.environ.get("LIVE_C_SSH_KEY", os.path.expanduser("~/.ssh/vultr_desk"))
+DEST = os.environ.get("MIRROR_DEST", "/home/desk/grokdesk/state/mirror.json")
+POLL = int(os.environ.get("MIRROR_POLL", "15"))
+
+
+def log(m):
+    print(datetime.datetime.now().astimezone().isoformat(timespec="seconds"), m, flush=True)
+
+
+def book():
+    c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=5)
+    try:
+        cash = c.execute("select cash from account where id=1").fetchone()[0]
+        pos, eq = [], cash
+        for (payload,) in c.execute("select payload from positions"):
+            p = json.loads(payload)
+            sgn = 1 if p["side"] == "long" else -1
+            mark = p.get("mark") or p["entry"]
+            eq += p.get("margin", 0) + sgn * p["qty"] * (mark - p["entry"])
+            pos.append(dict(symbol=p["symbol"], side=p["side"], entry=p["entry"], stop=p.get("stop", 0), take=p.get("take", 0),
+                            open_time=int(p["open_time"]), notional=p["qty"] * p["entry"]))
+    finally:
+        c.close()
+    return dict(updated_ms=int(time.time() * 1000), source="fast", equity=round(eq, 4), positions=pos)
+
+
+def push(b):
+    body = json.dumps(b).encode()
+    r = subprocess.run(["ssh", "-i", KEY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "IdentitiesOnly=yes", HOST,
+                        f"cat > {DEST}.tmp && mv -f {DEST}.tmp {DEST}"], input=body, capture_output=True, timeout=25)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).decode("utf-8", "replace").strip()[:200])
+
+
+def main():
+    last, fails = None, 0
+    while True:
+        try:
+            b = book()
+            push(b)
+            sig = sorted((p["symbol"], p["open_time"]) for p in b["positions"])
+            if sig != last:
+                log(f"pushed {len(sig)} positions eq={b['equity']:.2f}: {[s for s, _ in sig]}")
+                last = sig
+            fails = 0
+        except Exception as e:
+            fails += 1
+            if fails <= 3 or fails % 20 == 0:
+                log(f"push failed ({fails}): {e}")
+        time.sleep(POLL)
+
+
+if __name__ == "__main__":
+    main()

@@ -98,7 +98,7 @@
     },
     {
       "id": "live-c",
-      "label": "REAL: High Risk + Frequent (testnet)",
+      "label": "REAL: H+F mirror + strict 2x (testnet)",
       "config": "live-c/live-c.json",
       "port": 8100,
       "versions": null,

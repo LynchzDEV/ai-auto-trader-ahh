@@ -106,6 +106,9 @@ type ScannerConfig struct {
 	MaxRequestSymbol int      `json:"max_request_symbols"`
 	// ScoreMode "plain": rank by 0.5*range24 + 0.3*|chg24| + 3*log10(qv24/1e6), no clamps and no OI (matches the backtest universe).
 	ScoreMode string `json:"score_mode"`
+	// OrderExchangeOnly: when the runner has an order exchange with fewer coins (testnet), rank only
+	// coins tradable there. Off keeps the full production ranking (same coins as the paper desk).
+	OrderExchangeOnly bool `json:"order_exchange_only,omitempty"`
 }
 
 // Config is the desk file (desk.json).
@@ -129,6 +132,7 @@ type Config struct {
 	Rules              RulesConfig   `json:"rules"`
 	Caps               Caps          `json:"caps"`
 	Live               LiveConfig    `json:"live"`
+	Mirror             MirrorConfig  `json:"mirror"`
 	// SettingsDefaults overrides the settings derived from the strategy file (same keys as Settings).
 	SettingsDefaults map[string]json.RawMessage `json:"settings_defaults"`
 

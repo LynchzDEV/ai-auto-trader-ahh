@@ -44,6 +44,8 @@ type Desk struct {
 	// (the testnet lists fewer coins than production). The top-N is filled from the next
 	// tradable coins. An error leaves the ranking unfiltered for that scan.
 	Tradable func(ctx context.Context) (map[string]bool, error)
+
+	mirrorAt time.Time
 }
 
 // Open loads config-independent runtime pieces: ledger, state, market client.
@@ -100,6 +102,16 @@ func (d *Desk) Run(ctx context.Context) error {
 		if d.Live != nil && d.Live.stopped != "" {
 			d.persist()
 			return nil
+		}
+		if d.C.Mirror.Enabled {
+			every := time.Duration(d.C.Mirror.EverySecs) * time.Second
+			if every <= 0 {
+				every = 15 * time.Second
+			}
+			if time.Since(d.mirrorAt) >= every {
+				d.mirrorAt = time.Now()
+				d.mirrorSync(ctx, time.Now().UTC())
+			}
 		}
 		if !time.Now().Before(d.nextCycle) {
 			if err := d.Cycle(ctx); err != nil {

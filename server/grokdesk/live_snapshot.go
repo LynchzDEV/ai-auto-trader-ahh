@@ -46,9 +46,9 @@ func WriteUISnapshot(c *Config) ([]byte, error) {
 			mode = "DRY_RUN"
 		}
 	}
-	label := "REAL: High Risk + Frequent (testnet)"
+	label := "REAL: H+F mirror + strict 2x (testnet)"
 	if env == "live" {
-		label = "REAL: High Risk + Frequent (LIVE)"
+		label = "REAL: H+F mirror + strict 2x (LIVE)"
 	}
 
 	capital := st.Capital

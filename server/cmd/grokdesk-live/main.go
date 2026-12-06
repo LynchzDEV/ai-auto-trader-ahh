@@ -221,7 +221,7 @@ func main() {
 			fatal(err)
 		}
 		d.Live.Sent = client.Sent.Load
-		if !dry && testnet {
+		if !dry && testnet && cfg.Scanner.OrderExchangeOnly {
 			// The testnet lists fewer coins: the scanner ranks only coins tradable there.
 			d.Tradable = client.TradableSet
 		}
