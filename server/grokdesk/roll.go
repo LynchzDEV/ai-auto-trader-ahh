@@ -388,11 +388,13 @@ func (d *Desk) rollStep(ctx context.Context, now time.Time) {
 		}
 	}
 	var sigs []RuleSignal
+	fresh := 0
 	for _, s := range syms {
 		h := R.hist[s]
 		if len(h) == 0 || int64(h[len(h)-1].t)+60000 != closeMS {
 			continue
 		}
+		fresh++
 		for _, l := range rc.Legs {
 			side, f, sl := rollEval(l, barsFrom1m(h, l.BarMins))
 			if side == 0 {
@@ -429,9 +431,9 @@ func (d *Desk) rollStep(ctx context.Context, now time.Time) {
 		*sigState = sigs
 	}
 	*scannedAt = now.UTC().Format(time.RFC3339)
-	if closeMS%(15*60000) == 0 || len(errs) > 0 || backfills > 0 || len(sigs) > 0 {
-		d.logf("roll: minute %s scanned %d coins (%d with history), %d signals, %d calls, %d backfills, weight %d, %.1fs; errors %v",
-			time.UnixMilli(closeMS-60000).UTC().Format("15:04"), len(syms), len(R.hist), len(sigs), R.lastCalls, backfills,
+	if closeMS%(15*60000) == 0 || len(errs) > 0 || backfills > 0 || len(sigs) > 0 || fresh < len(syms) {
+		d.logf("roll: minute %s scanned %d coins (%d with history, %d up to this minute), %d signals, %d calls, %d backfills, weight %d, %.1fs; errors %v",
+			time.UnixMilli(closeMS-60000).UTC().Format("15:04"), len(syms), len(R.hist), fresh, len(sigs), R.lastCalls, backfills,
 			binUsedWeight.Load(), time.Since(t0).Seconds(), errs)
 	}
 }
