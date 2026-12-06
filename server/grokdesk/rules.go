@@ -72,6 +72,8 @@ type RulesConfig struct {
 	ScanAtClose bool `json:"scan_at_close,omitempty"`
 	// BTCTrend scales risk by BTC's trailing return (AT-22). nil / enabled=false = no change.
 	BTCTrend *BTCTrendSize `json:"btc_trend_size,omitempty"`
+	// Roll is the native desk6 minute wick fade (roll.go). nil / enabled=false = off.
+	Roll *RollConfig `json:"roll,omitempty"`
 }
 
 // ruleIntervals lists the intervals used by the legs, 15m first.

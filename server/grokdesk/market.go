@@ -84,6 +84,11 @@ func (m *Market) get(ctx context.Context, path string, q url.Values, out any) er
 			last = err
 			continue
 		}
+		if isBin {
+			if w, err := strconv.ParseInt(resp.Header.Get("X-Mbx-Used-Weight-1m"), 10, 64); err == nil {
+				binUsedWeight.Store(w)
+			}
+		}
 		body, rerr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 		resp.Body.Close()
 		if rerr != nil {

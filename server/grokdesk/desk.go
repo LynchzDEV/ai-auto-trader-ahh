@@ -46,6 +46,7 @@ type Desk struct {
 	Tradable func(ctx context.Context) (map[string]bool, error)
 
 	mirrorAt time.Time
+	roll     *rollState
 }
 
 // Open loads config-independent runtime pieces: ledger, state, market client.
@@ -113,6 +114,11 @@ func (d *Desk) Run(ctx context.Context) error {
 				d.mirrorSync(ctx, time.Now().UTC())
 			}
 		}
+		// Roll legs first: they need the 1m close within seconds; the 5m cycle's own legs allow 150 s.
+		if d.rollDue(time.Now()) && !(d.Live != nil && d.Live.stopped != "") {
+			d.rollStep(ctx, time.Now().UTC())
+			d.persist()
+		}
 		if !time.Now().Before(d.nextCycle) {
 			if err := d.Cycle(ctx); err != nil {
 				d.logf("cycle error: %v", err)
@@ -129,6 +135,9 @@ func (d *Desk) Run(ctx context.Context) error {
 		wait := 5 * time.Second
 		if until := time.Until(d.nextCycle); until > 0 && until < wait {
 			wait = until
+		}
+		if rw := d.rollWake(time.Now()); rw > 0 && rw < wait {
+			wait = rw
 		}
 		select {
 		case <-ctx.Done():
