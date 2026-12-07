@@ -489,6 +489,13 @@ func (d *Desk) runRulesTF(ctx context.Context, now time.Time, execute bool, iv s
 	}
 	*sigState = sigs
 	*scannedAt = now.UTC().Format(time.RFC3339)
+	recs := make([]CoinScan, 0, len(sigs))
+	at := now.UTC().Format(time.RFC3339)
+	leg := rulesLegLabel(iv)
+	for _, s := range sigs {
+		recs = append(recs, CoinScan{At: at, Symbol: s.Symbol, Leg: leg, Result: coinScanResult(s.Signal, s.Outcome, s.Error)})
+	}
+	d.recordCoinScans(recs)
 	n := 0
 	for _, s := range sigs {
 		if s.Signal != "NONE" {

@@ -83,6 +83,32 @@ def realized_curve(trades, start_eq, started_ms):
     return downsample(out)
 
 
+
+def load_last_scans(e, o):
+    """Ring of last scanned coins: from the desk snapshot if present, else state/last_scans.json."""
+    st = o.get("status") or {}
+    scans = st.get("last_scans") or o.get("last_scans")
+    if isinstance(scans, list) and scans:
+        return scans[-20:]
+    ops = o.get("ops_dir")
+    cfg = e.get("config") or ""
+    base = os.path.join(GD, os.path.dirname(cfg)) if os.path.dirname(cfg) else GD
+    candidates = []
+    if ops:
+        candidates.append(os.path.join(ops, "state", "last_scans.json"))
+    candidates.append(os.path.join(base, "state", "last_scans.json"))
+    for path in candidates:
+        try:
+            raw = json.load(open(path))
+            if isinstance(raw, dict):
+                raw = raw.get("scans") or []
+            if isinstance(raw, list) and raw:
+                return raw[-20:]
+        except Exception:
+            pass
+    return []
+
+
 def desk_snapshot(e):
     """Trimmed snapshot of one desk (its read-only UI server) + its numbered versions, for /grokdesk/all."""
     try:
@@ -144,11 +170,17 @@ def desk_snapshot(e):
             v["trade_list"] = []
         past.append(v)
     rules = cfg.get("rules") or {}
+    scans = load_last_scans(e, o)
+    status = dict(o.get("status") or {})
+    if scans:
+        status["last_scans"] = scans
+        if not status.get("last_scan_at"):
+            status["last_scan_at"] = (scans[-1] or {}).get("at")
     return {"id": e["id"], "label": o.get("label") or e.get("label", e["id"]), "color": e.get("color"), "desk": o.get("desk"), "generated_at": o.get("generated_at"),
             "kind": o.get("kind") or e.get("kind") or "paper", "live_mode": o.get("live_mode") or (o.get("status") or {}).get("live_mode"),
             "binance_env": o.get("binance_env") or (o.get("status") or {}).get("binance_env"),
             "strategy": rules.get("name"), "legs": [l.get("name") for l in rules.get("legs") or []],
-            "account": acct, "status": o.get("status"), "positions": o.get("positions") or [], "trades": trades[-100:], "closed_trades_version": len(trades),
+            "account": acct, "status": status, "last_scans": scans, "positions": o.get("positions") or [], "trades": trades[-100:], "closed_trades_version": len(trades),
             "equity_curve": curve, "realized_curve": rcurve, "version": cur, "versions": past}
 
 

@@ -51,6 +51,8 @@ type Desk struct {
 	btcBarsFn    func(ctx context.Context, limit int) ([]qbar, string, error)
 	mirrorExecFn func(ctx context.Context, p PendingEntry)
 	roll         *rollState
+
+	scans scanRing
 }
 
 // Open loads config-independent runtime pieces: ledger, state, market client.

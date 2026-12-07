@@ -431,6 +431,27 @@ func (d *Desk) rollStep(ctx context.Context, now time.Time) {
 		*sigState = sigs
 	}
 	*scannedAt = now.UTC().Format(time.RFC3339)
+	sigBy := map[string]RuleSignal{}
+	for _, s := range sigs {
+		if _, ok := sigBy[s.Symbol]; !ok {
+			sigBy[s.Symbol] = s
+		}
+	}
+	at := now.UTC().Format(time.RFC3339)
+	rollRecs := make([]CoinScan, 0, len(syms))
+	for _, s := range syms {
+		h := R.hist[s]
+		if len(h) == 0 || int64(h[len(h)-1].t)+60000 != closeMS {
+			rollRecs = append(rollRecs, CoinScan{At: at, Symbol: s, Leg: "1m roll", Result: "skipped: no closed minute"})
+			continue
+		}
+		if sig, ok := sigBy[s]; ok {
+			rollRecs = append(rollRecs, CoinScan{At: at, Symbol: s, Leg: "1m roll", Result: coinScanResult(sig.Signal, sig.Outcome, sig.Error)})
+		} else {
+			rollRecs = append(rollRecs, CoinScan{At: at, Symbol: s, Leg: "1m roll", Result: "no signal"})
+		}
+	}
+	d.recordCoinScans(rollRecs)
 	if closeMS%(15*60000) == 0 || len(errs) > 0 || backfills > 0 || len(sigs) > 0 || fresh < len(syms) {
 		d.logf("roll: minute %s scanned %d coins (%d with history, %d up to this minute), %d signals, %d calls, %d backfills, weight %d, %.1fs; errors %v",
 			time.UnixMilli(closeMS-60000).UTC().Format("15:04"), len(syms), len(R.hist), fresh, len(sigs), R.lastCalls, backfills,

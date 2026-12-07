@@ -6,11 +6,12 @@ export type Trade = { symbol: string; side: string; qty?: number; entry?: number
 export type Position = { symbol: string; side: string; entry?: number; mark?: number; leverage?: number; notional?: number; stop?: number; take?: number; unrealized_pnl?: number; roe_pct?: number; open_time?: number; held_mins?: number; reason?: string }
 export type Version = { n?: number; name?: string; config_name?: string; started_ms?: number; ended_ms?: number | null; start_equity?: number; end_equity?: number; equity?: number; net_pnl?: number; net_pnl_pct?: number; trades?: number; win_rate_pct?: number | null; max_drawdown_pct?: number; note?: string; trade_list?: Trade[] }
 export type Account = { equity?: number; ledger_equity?: number; initial_equity?: number; realized_pnl?: number; unrealized_pnl?: number; day_pnl?: number; fees_paid?: number; drawdown_pct?: number; peak_equity?: number; open_positions?: number; closed_trades?: number; win_rate_pct?: number; killed?: boolean; target_equity?: number }
-export type Status = { killed?: boolean; halted?: boolean; desk_stale?: boolean; last_cycle?: string; last_cycle_age_sec?: number; cycle_minutes?: number; live_mode?: string; binance_env?: string; stopped?: string }
+export type CoinScan = { at?: string; symbol: string; leg?: string; result?: string }
+export type Status = { killed?: boolean; halted?: boolean; desk_stale?: boolean; last_cycle?: string; last_cycle_age_sec?: number; cycle_minutes?: number; live_mode?: string; binance_env?: string; stopped?: string; last_scans?: CoinScan[]; last_scan_at?: string }
 export type Desk = {
   id: string; label?: string; color?: string; error?: string; generated_at?: string; strategy?: string; legs?: string[]
   kind?: string; live_mode?: string; binance_env?: string
-  account?: Account; status?: Status; positions?: Position[]; trades?: Trade[]; closed_trades_version?: number
+  account?: Account; status?: Status; last_scans?: CoinScan[]; positions?: Position[]; trades?: Trade[]; closed_trades_version?: number
   equity_curve?: Pt[]; realized_curve?: Pt[]; version?: Version; versions?: Version[]
 }
 export type Snapshot = { pushed_at?: string; desks: Desk[] }
@@ -170,6 +171,28 @@ export function uniq<T extends { time: number }>(rows: T[]): T[] {
     else out.push(r)
   }
   return out
+}
+
+
+/** Last coins the desk evaluated, newest last. */
+export function lastScansOf(d: Desk): CoinScan[] {
+  const s = d.last_scans || d.status?.last_scans || []
+  return Array.isArray(s) ? s.filter((x) => x && x.symbol) : []
+}
+export type ScanFresh = { ageMs: number; at: number; tone: 'fresh' | 'stale' | 'old'; text: string }
+export function scanFreshOf(d: Desk, now = Date.now()): ScanFresh | null {
+  const scans = lastScansOf(d)
+  const raw = d.status?.last_scan_at || scans[scans.length - 1]?.at
+  const at = Date.parse(raw || '')
+  if (!Number.isFinite(at) || at <= 0) return null
+  const ageMs = Math.max(0, now - at)
+  const tone = ageMs > 6 * 60e3 ? 'old' : ageMs > 2 * 60e3 ? 'stale' : 'fresh'
+  return { ageMs, at, tone, text: 'last scan ' + ago(ageMs) + ' ago' }
+}
+export const scanTime = (iso?: string) => {
+  const t = Date.parse(iso || '')
+  if (!Number.isFinite(t)) return ''
+  return new Date(t).toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
 }
 
 const POLL = 20000

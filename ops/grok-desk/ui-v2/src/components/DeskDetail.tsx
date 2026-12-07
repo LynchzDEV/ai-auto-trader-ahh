@@ -4,6 +4,7 @@ import { EquityChart, RANGES, valueAt, type Range } from '@/components/charts'
 import { NumberTicker } from '@/components/ui/number-ticker'
 import { Badge, Card, Dot, Progress, Segmented, SectionTitle } from '@/components/ui/primitives'
 import { MODES, ago, baseOf, colorOf, curveFor, dur, equityNow, freshOf, isLive, isn, liveModeOf, longName, maxDD, nf, pctNow, pctOf, px, sgn, startOf, tone, useEquityMode, when, type Desk, type Position, type Snapshot, type Trade } from '@/lib/data'
+import { ScanFresh, ScanTicker } from '@/components/ScanTicker'
 import { onLink } from '@/lib/router'
 import { cn } from '@/lib/utils'
 
@@ -94,7 +95,10 @@ export function DeskDetail({ snap, id, now }: { snap: Snapshot; id: string; now:
         <motion.h1 layoutId={'desk-name-' + d.id} className="truncate text-[17px] font-semibold">{longName(d)}</motion.h1>
         {isLive(d) && liveModeOf(d) && <Badge tone={liveModeOf(d) === 'LIVE' ? 'bad' : liveModeOf(d) === 'TESTNET' ? 'warn' : 'neutral'}>{liveModeOf(d)}</Badge>}
         {f.flag && <Badge tone="bad">{f.flag}</Badge>}
-        <span className="ml-auto flex items-center gap-1.5 text-[12px] text-zinc-500"><Dot live={f.live} />{f.live ? ago(f.ageMs) : f.text}</span>
+        <span className="ml-auto flex min-w-0 flex-col items-end gap-0.5 text-[12px] text-zinc-500 sm:flex-row sm:items-center sm:gap-2">
+          <span className="inline-flex items-center gap-1.5"><Dot live={f.live} />{f.live ? ago(f.ageMs) : f.text}</span>
+          <ScanFresh d={d} now={now} />
+        </span>
       </div>
       <div className="px-1 text-[12px] text-zinc-500">{d.strategy}</div>
       <div className="px-1 pt-4">
@@ -133,6 +137,10 @@ export function DeskDetail({ snap, id, now }: { snap: Snapshot; id: string; now:
         <Stat k="Win rate" v={wr == null ? '–' : nf(wr, 0) + '%'} />
         <Stat k="Fees paid" v={nf(a.fees_paid, 2)} />
       </div>
+      <Card className="mt-4 px-3.5 py-3">
+        <div className="mb-1.5 text-[12px] font-medium text-zinc-400">Last coins scanned</div>
+        <ScanTicker d={d} now={now} />
+      </Card>
       <SectionTitle right={<span className="text-[12px] text-zinc-500">{P.length}</span>}>Open positions</SectionTitle>
       {P.length ? <div className="grid gap-2 @3xl:grid-cols-2">{P.map((x) => <PositionCard key={x.symbol + x.open_time} p={x} />)}</div> : <Card className="px-4 py-5 text-sm text-zinc-500">No open positions.</Card>}
       <SectionTitle right={<span className="text-[12px] text-zinc-500">{nTr}</span>}>Closed trades</SectionTitle>

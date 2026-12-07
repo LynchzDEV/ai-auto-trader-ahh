@@ -154,6 +154,12 @@ func WriteUISnapshot(c *Config) ([]byte, error) {
 			status["last_cycle_age_sec"] = int64(time.Since(t).Seconds())
 		}
 	}
+	scans := readLastScans(lastScansPath(ops))
+	status["last_scans"] = scans
+	status["cycle_minutes"] = 1
+	if len(scans) > 0 {
+		status["last_scan_at"] = scans[len(scans)-1].At
+	}
 	out := map[string]any{
 		"generated_at":    gen.Format(time.RFC3339),
 		"desk":            c.Name,

@@ -6,6 +6,7 @@ import { Sparkline } from '@/components/charts'
 import { BorderBeam } from '@/components/ui/border-beam'
 import { Badge, Card, Dot, Progress, Segmented, SectionTitle } from '@/components/ui/primitives'
 import { MODES, baseOf, colorOf, curveFor, curveOf, firstActivity, freshOf, isLive, isWaiting, liveDesks, liveModeOf, maxDD, nf, paperDesks, pctNow, pctOf, sgn, shortName, tone, useEquityMode, type Desk, type Snapshot } from '@/lib/data'
+import { ScanTicker } from '@/components/ScanTicker'
 import { onLink } from '@/lib/router'
 import { cn } from '@/lib/utils'
 
@@ -121,6 +122,7 @@ export function DeskCard({ d, snap, now, leader, i, pulse, delay = 0 }: { d: Des
         <span>{nf(Math.max(0, p || 0), 1)}% to goal</span>
         <span className="num">{a.open_positions ?? 0} open · {a.closed_trades ?? 0} trades · DD {nf(maxDD(d), 1)}%</span>
       </div>
+      <ScanTicker d={d} now={now} className="mt-2" />
     </motion.a>
   )
 }
@@ -130,7 +132,7 @@ export function DeskRow({ d, snap, now, rank, i, active, pulse, delay = 0 }: { d
   return (
     <motion.a href={'/grokdesk/' + encodeURIComponent(d.id)} onClick={onLink} aria-current={active ? 'page' : undefined}
       initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, delay, ease: [0.16, 1, 0.3, 1] }}
-      className={cn('flex min-h-16 items-center gap-3 rounded-xl px-3 py-2.5 transition-colors active:bg-white/5', active ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]', pulse && 'pulse-new')}>
+      className={cn('flex min-h-16 items-start gap-3 rounded-xl px-3 py-2.5 transition-colors active:bg-white/5', active ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]', pulse && 'pulse-new')}>
       <span className="num w-4 text-center text-[13px] text-zinc-500">{rank}</span>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
@@ -140,6 +142,7 @@ export function DeskRow({ d, snap, now, rank, i, active, pulse, delay = 0 }: { d
           {f.flag && <Badge tone="bad">{f.flag}</Badge>}
         </div>
         <div className="mt-1.5"><Progress pct={p} color={colorOf(d, i)} /></div>
+        <ScanTicker d={d} now={now} className="mt-1.5" />
       </div>
       <div className="text-right">
         <div className={cn('num text-[15px] font-semibold', tone(p))}>{sgn(p, 2, '%')}</div>
@@ -208,7 +211,7 @@ function LiveRow({ d, snap, now, i, active, pulse, delay = 0 }: { d: Desk; snap:
       initial={delay ? { opacity: 0, y: 6 } : false}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.25, delay }}
-      className={cn('flex min-h-14 items-center gap-3 rounded-lg px-3 text-sm transition-colors hover:bg-white/5', active && 'bg-white/5', pulse && 'ring-1 ring-amber-400/40')}
+      className={cn('flex min-h-14 items-start gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors hover:bg-white/5', active && 'bg-white/5', pulse && 'ring-1 ring-amber-400/40')}
     >
       <Dot live={f.live} />
       <div className="min-w-0 flex-1">
@@ -219,6 +222,7 @@ function LiveRow({ d, snap, now, i, active, pulse, delay = 0 }: { d: Desk; snap:
           {d.error && <Badge tone="bad">no data</Badge>}
         </div>
         <div className="text-[12px] text-zinc-500">{d.account?.open_positions ?? 0} open · {d.account?.closed_trades ?? 0} closed · fees {nf(d.account?.fees_paid, 2)}</div>
+        <ScanTicker d={d} now={now} className="mt-1.5" />
       </div>
       <div className="text-right">
         <div className={cn('num text-[15px] font-semibold', tone(p))}>{sgn(p, 2, '%')}</div>

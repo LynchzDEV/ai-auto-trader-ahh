@@ -1,5 +1,14 @@
 # grok desk changelog
 
+## 2026-12-07 19:31 ICT: last-5-coins scan ticker on every desk card and focus page (Palm asked to see the desk working)
+- Each desk now keeps a last-20 ring of scanned coins (`status.last_scans` / `state/last_scans.json`): UTC time, symbol, leg (`1m roll` / `5m rules` / `15m rules`), and result (`no signal` / `signal` / `skipped: …`). The pusher forwards it and includes it in the change hash so the page updates on the existing 20s poll.
+- live-c runner (Go): rules + 1m roll record each coin; the UI snapshot includes the ring. Paper Go desks (main, hf, fast, w5): same ring from the rules scan. Paper pdesk desks (desk4–desk10): engine.py 15m cycle and engine_roll.py minute scan record the same shape.
+- Dashboard: scrolling last-5 ticker and a “last scan X s ago” line with a pulsing green dot (amber if over 2 min, red if over 6) on the real-money box, every paper desk card, standings rows, and each desk focus/detail page (card immediately above Open positions). Times shown in Asia/Bangkok.
+- After a runner restart the last 5 coins in the ring were often “skipped: no closed minute” (history still backfilling, lower-ranked coins last in the list). The ticker now prefers signals and evaluated “no signal” coins from the latest scan so a warmup skip is not what you see first. This is what looked like “the test failed” on the live-c focus page; it was not a failed order test (testorder was not run on the real account).
+- Built on top of pass 29 (ea21405): ALL-leg risk x0.75 and mirror.size_mult 0.75 are kept. No live-c restart for this UI deploy (desk already LIVE with that config).
+- Does not place or cancel orders, flatten, or touch `.env`, keys, LIVE_GO, KILL or STOPPED.
+
+
 ## 2026-12-07 17:26 ICT: live-c switched from TESTNET to REAL MONEY (Palm ordered it in chat)
 - Palm, 17:21 ICT: "yes" to "say go live with real money", then "use all the 153 ish usdt". Live key (futures only, withdrawals OFF, checked via apiRestrictions) moved to the Vultr server's `.env` over ssh stdin; testnet key kept in `.env.testnet`.
 - Read-only check before switching: auth OK, USDT-M futures wallet 153.63 USDT, one-way mode, 0 positions. The account was in Multi-Assets mode; switched to single-asset mode (the runner requires it; isolated margin does not work in Multi-Assets mode). Wallet holds only USDT.
