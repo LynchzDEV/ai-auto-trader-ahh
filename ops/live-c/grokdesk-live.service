@@ -1,5 +1,5 @@
 [Unit]
-Description=grokdesk live runner (desk C, 150 USDT cap) - DRY_RUN unless runtime.env has DRY_RUN=0 and /home/desk/LIVE_GO exists
+Description=grokdesk live runner (desk C, REAL MONEY since 2026-12-07, cap 153.6 USDT) - DRY_RUN unless runtime.env has DRY_RUN=0 and /home/desk/LIVE_GO exists
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=900

@@ -182,8 +182,8 @@ export function Overview({ snap, now, dual, activeId }: { snap: Snapshot; now: n
       </Card>
       {live.length > 0 && (
         <>
-          <SectionTitle>Real-money test</SectionTitle>
-          <p className="px-1 pb-2 text-[12px] text-zinc-500">Not part of the paper standings or the combined paper total. Read-only; no controls. Equity vs a 150 USDT start.</p>
+          <SectionTitle>Real money (LIVE)</SectionTitle>
+          <p className="px-1 pb-2 text-[12px] text-zinc-500">Not part of the paper standings or the combined paper total. Read-only; no controls. Real Binance futures since Dec 7 2026; equity vs a 153.6 USDT start.</p>
           <Card className="p-1">
             {live.map((d, k) => <LiveRow key={d.id} d={d} snap={snap} now={now} i={idx(d)} active={activeId === d.id} pulse={freshly(d.id)} delay={stag(k)} />)}
           </Card>

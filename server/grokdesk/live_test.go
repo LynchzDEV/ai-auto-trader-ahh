@@ -382,7 +382,7 @@ func liveDesk(t *testing.T, api LiveAPI, dry bool) (*Desk, *Live) {
 	os.MkdirAll(filepath.Join(d.C.OpsDir, "logs"), 0o755)
 	goFile := filepath.Join(d.C.OpsDir, "LIVE_GO")
 	os.WriteFile(goFile, nil, 0o644)
-	cfg := LiveConfig{GoFile: goFile}
+	cfg := LiveConfig{GoFile: goFile, CapitalCapUSDT: 150} // fixtures assume the 150 cap (105 kill)
 	if err := d.EnableLive(api, cfg, LiveGate{DryRun: dry, GoFile: goFile}, dry); err != nil {
 		t.Fatal(err)
 	}
@@ -625,7 +625,7 @@ func TestValidateLiveRefusesTrailingAndTrend(t *testing.T) {
 func TestLiveConfigHardCeilings(t *testing.T) {
 	c := LiveConfig{CapitalCapUSDT: 1000, MaxLeverage: 50}
 	c.normalize()
-	if c.CapitalCapUSDT != 150 || c.MaxLeverage != 10 || c.KillEquityUSDT != 105 || c.FreeMarginPct != 15 {
+	if c.CapitalCapUSDT != LiveHardCapitalCapUSDT || c.MaxLeverage != 10 || c.KillEquityUSDT != 0.7*LiveHardCapitalCapUSDT || c.FreeMarginPct != 15 {
 		t.Fatalf("%+v", c)
 	}
 	c = LiveConfig{FreeMarginPct: 5}

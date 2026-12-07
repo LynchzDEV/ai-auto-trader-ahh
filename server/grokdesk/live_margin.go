@@ -110,7 +110,7 @@ func fitMargin(notional, mark float64, lev, maxLev int, remain, minNotional, min
 			return marginFit{}, skip(SkipMargin, "after fitting, notional %.2f is below the exchange minimum (min %.2f)", rn, minNotional)
 		}
 		if need(rn, L) > remain+1e-9 {
-			return marginFit{}, skip(SkipMargin, "notional %.2f at %dx needs %.2f USDT margin, only %.2f free in the 150 cap budget", rn, L, need(rn, L), remain)
+			return marginFit{}, skip(SkipMargin, "notional %.2f at %dx needs %.2f USDT margin, only %.2f free in the capital cap budget", rn, L, need(rn, L), remain)
 		}
 		return marginFit{Qty: q, Notional: rn, Margin: rn / float64(L), Lev: L, LevRaised: raised, QtyScaled: scaled, Note: note}, nil
 	}

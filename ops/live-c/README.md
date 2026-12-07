@@ -1,7 +1,9 @@
 # Desk C live runner (`grokdesk-live`)
 
+> **REAL MONEY since 2026-12-07 17:26 ICT (10:26 UTC).** Palm ordered it in chat ("yes" to go live, "use all the 153 ish usdt"). `BINANCE_ENV=live`, orders on `fapi.binance.com`, `LIVE_GO` present, capital cap 153.6 USDT (whole real futures wallet, 153.63 at switch), hard kill 107.52 USDT (105/150 × cap), drawdown kill 45% from peak, strategy unchanged from the testnet run. The testnet keys are kept in `.env.testnet` (chmod 600); `.env` holds the live key. Backup before the switch: `archive/bak-20261207T1026-golive`.
+
 Runs the paper **fast** desk's rules (High Risk + Frequent (wide): 5m wick-fade, 3% risk, 10 slots) against a real
-Binance USDT-M futures account, capped at **150 USDT**. Code: `server/grokdesk/live_*.go`, `server/cmd/grokdesk-live`.
+Binance USDT-M futures account, capped at **153.6 USDT** (code hard ceiling `LiveHardCapitalCapUSDT` = 160; was 150 until Dec 7 2026). Code: `server/grokdesk/live_*.go`, `server/cmd/grokdesk-live`.
 The paper binary (`cmd/grokdesk`) is untouched: it still has no key and no order path.
 
 ## How it works
@@ -12,9 +14,9 @@ stop that fired is booked on the shadow ledger at the real exit price). Real fil
 `logs/live-orders.jsonl`; `state/live-status.json` is the monitor file.
 
 ## Hard limits (code, not just config)
-- capital = min(futures margin balance at first start, 150); sizes scale down if shadow equity is above the cap
-- margin budget: sum of initial margins of open positions must stay inside capital × (1 − free_margin_pct), with free_margin_pct at least 15. Enforced against the 150 USDT cap (and current runner equity if lower), never against the exchange wallet (a 4,624 USDT testnet balance does not loosen it). A new entry that does not fit first raises leverage up to min(10, exchange bracket max) to cut margin, then scales qty down (still above min notional × 1.02); otherwise it is skipped (`skipped_margin`) and the shadow ledger does not book it. Other skip codes: `skipped_min_notional`, `skipped_testnet_symbol`. Logged per desk to the runner log and `logs/live-orders.jsonl`.
-- hard kill when runner equity (capital + account margin-balance change) <= 105 USDT (-30%): flatten, cancel, write `state/KILL` and `state/LIVE_STOPPED`, exit 0 (stays down)
+- capital = min(futures margin balance at first start, live.capital_cap_usdt ≤ 160); sizes scale down if shadow equity is above the cap
+- margin budget: sum of initial margins of open positions must stay inside capital × (1 − free_margin_pct), with free_margin_pct at least 15. Enforced against the capital cap (and current runner equity if lower), never against the exchange wallet (a 4,624 USDT testnet balance does not loosen it). A new entry that does not fit first raises leverage up to min(10, exchange bracket max) to cut margin, then scales qty down (still above min notional × 1.02); otherwise it is skipped (`skipped_margin`) and the shadow ledger does not book it. Other skip codes: `skipped_min_notional`, `skipped_testnet_symbol`. Logged per desk to the runner log and `logs/live-orders.jsonl`.
+- hard kill when runner equity (capital + account margin-balance change) <= 70% of capital (107.52 USDT on the 153.6 live cap; 105 on the old 150 testnet cap): flatten, cancel, write `state/KILL` and `state/LIVE_STOPPED`, exit 0 (stays down)
 - ISOLATED margin set per symbol, leverage <= min(paper leverage, 10, exchange bracket)
 - order qty floored to LOT_SIZE step, skipped (never upsized) below minQty / MIN_NOTIONAL (x1.02) / above max market qty
 - entry stop failure => position closed at once; take-profit failure => warning only (desk closes at target itself)

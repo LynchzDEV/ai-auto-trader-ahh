@@ -26,7 +26,7 @@ import (
 
 const (
 	// Hard ceilings baked into code; the config can only tighten them.
-	LiveHardCapitalCapUSDT = 150.0
+	LiveHardCapitalCapUSDT = 160.0 // Dec 7 2026: Palm put his whole ~153.6 USDT real futures wallet in; config sets the exact cap
 	LiveHardMaxLeverage    = 10
 	liveHardKillFraction   = 0.70 // kill when runner equity <= 70% of capital (-30%)
 	// testnet entries are skipped when the testnet mark is this far from the production signal price
@@ -36,7 +36,7 @@ const (
 // LiveConfig is desk.json "live". Omitted/zero fields take the safe defaults.
 type LiveConfig struct {
 	Enabled        bool    `json:"enabled"`
-	CapitalCapUSDT float64 `json:"capital_cap_usdt"` // never above 150
+	CapitalCapUSDT float64 `json:"capital_cap_usdt"` // never above LiveHardCapitalCapUSDT
 	KillEquityUSDT float64 `json:"kill_equity_usdt"` // flatten + stop at or below this runner equity
 	MaxLeverage    int     `json:"max_leverage"`     // never above 10
 	GoFile         string  `json:"go_file"`          // entries need this file (and DRY_RUN=0)
@@ -473,7 +473,7 @@ func (l *Live) planCore(ctx context.Context, d *Desk, eq float64, sym, side stri
 		if err != nil {
 			return nil, fmt.Errorf("account: %w", err)
 		}
-		// Exchange available is a second ceiling; the 150 cap budget is already applied and is not loosened by a larger wallet.
+		// Exchange available is a second ceiling; the capital cap budget is already applied and is not loosened by a larger wallet.
 		if acct.Available < fit.Margin*1.02 {
 			return nil, skip(SkipMargin, "exchange available %.2f is below the planned margin %.2f", acct.Available, fit.Margin)
 		}

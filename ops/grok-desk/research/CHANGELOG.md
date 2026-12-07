@@ -1,5 +1,13 @@
 # grok desk changelog
 
+## 2026-12-07 17:26 ICT: live-c switched from TESTNET to REAL MONEY (Palm ordered it in chat)
+- Palm, 17:21 ICT: "yes" to "say go live with real money", then "use all the 153 ish usdt". Live key (futures only, withdrawals OFF, checked via apiRestrictions) moved to the Vultr server's `.env` over ssh stdin; testnet key kept in `.env.testnet`.
+- Read-only check before switching: auth OK, USDT-M futures wallet 153.63 USDT, one-way mode, 0 positions. The account was in Multi-Assets mode; switched to single-asset mode (the runner requires it; isolated margin does not work in Multi-Assets mode). Wallet holds only USDT.
+- Testnet book flattened first with `ctl.sh flatten` (B2 +0.07, GUSDT +1.19, SAPIEN +1.64 fake USDT; testnet runner equity 172.37 at the end, from 150 on Dec 6). Testnet state archived by `ctl.sh golive` (reset-state); nothing carried over to real.
+- Config: initial_equity / live.capital_cap_usdt 153.6, live.kill_equity_usdt 107.52 (105/150 × cap), caps.max_drawdown_pct 45, strict 2x, BTC-7d half-size longs, roll W15/W60 (w6), H+F mirror + desk10 legs all unchanged. Code: `LiveHardCapitalCapUSDT` 150 -> 160. Real exchangeInfo is the order host now, so listing checks use real Binance; the testnet price-divergence check only runs on testnet.
+- Started via `ctl.sh golive I-UNDERSTAND-REAL-MONEY` at 10:26:52 UTC: "LIVE REAL MONEY ... base https://fapi.binance.com", capital 153.60, kill 107.52. No real test order (testorder is testnet-only by design).
+- Backup: Vultr `/home/desk/grokdesk/archive/bak-20261207T1026-golive` (config, runtime.env, testnet .env, binary, state, logs).
+
 ## AT-22 applied (2026-12-05, Palm approved)
 - main (09:16 ICT) and hf (09:18 ICT): A_wick_fade_1h top_n 18->10, B_long_wick top_n 20->10; new `rules.btc_trend_size` (shorts x1.5 when BTC 7d return > 0 else x0.5; BTC 7d is -27.9% now so shorts are x0.5). Rules names wick_combo_v4_at22 / wick_v4_aggr_3pct_at22 (hf opened version 5 on the same ledger).
 - Code: server/grokdesk/btctrend.go, btctrend_test.go, rules.go hook, `grokdesk btc-trend` dry run; universe guard (universe.go, universe_test.go) and banfile.go committed with it.
