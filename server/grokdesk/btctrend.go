@@ -17,6 +17,22 @@ type BTCTrendSize struct {
 	LookbackDays int     `json:"lookback_days,omitempty"` // default 7
 	Up           float64 `json:"up,omitempty"`            // default 1.5
 	Down         float64 `json:"down,omitempty"`          // default 0.5
+	// Legs limits the sizing to rule signals whose leg name is listed (e.g. the H+F legs W5_strict_x2 and
+	// W5_wick_fade, so the native desk6 roll legs W15/W60 are left alone). Empty = every rule and roll leg.
+	Legs []string `json:"legs,omitempty"`
+}
+
+// appliesToLeg reports whether the sizing covers a signal from this leg.
+func (b *BTCTrendSize) appliesToLeg(leg string) bool {
+	if b == nil || len(b.Legs) == 0 {
+		return true
+	}
+	for _, l := range b.Legs {
+		if l == leg {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *BTCTrendSize) norm() BTCTrendSize {
@@ -78,45 +94,66 @@ func btcReturn(bars []qbar, nowMS int64, lookbackH int) (float64, bool) {
 }
 
 type btcTrendCache struct {
-	at    time.Time
-	ret   float64
-	known bool
-	src   string
+	fetchedMS int64
+	bars      []qbar
+	src       string
+	err       error
 }
 
-// btcTrend returns BTC's lookback return, cached for 10 minutes. known=false on any data failure.
-func (d *Desk) btcTrend(ctx context.Context, cfg BTCTrendSize) (ret float64, known bool, src string) {
-	if time.Since(d.btcTrendC.at) < 10*time.Minute {
-		return d.btcTrendC.ret, d.btcTrendC.known, d.btcTrendC.src
+// btcTrend returns BTC's lookback return as of now: the last 1h bar fully closed at now versus lookback bars
+// earlier (the backtest's r7 = close/close.shift(168)-1 on that bar). BTC 1h klines are refetched once per
+// new closed hour (2 s after the close; a failure is retried at most once a minute), so an entry just after
+// the hour already sees the bar that just closed. known=false on any data failure. The live runner accepts
+// Binance candles only (the research used Binance production candles).
+func (d *Desk) btcTrend(ctx context.Context, cfg BTCTrendSize, now time.Time) (ret float64, known bool, src string) {
+	c := &d.btcTrendC
+	nowMS := now.UnixMilli()
+	lastClose := nowMS / h1 * h1
+	valid := c.err == nil && (c.fetchedMS >= lastClose+2000 || (c.fetchedMS >= lastClose && nowMS-c.fetchedMS < 2000))
+	if c.err != nil && nowMS-c.fetchedMS >= 0 && nowMS-c.fetchedMS < 60000 {
+		valid = true
 	}
-	lb := cfg.LookbackDays * 24
-	bars, src, err := d.klinesQ(ctx, "BTCUSDT", "1h", lb+30)
-	c := btcTrendCache{at: time.Now(), src: src}
-	if err != nil {
-		d.logf("btc_trend_size: BTC klines failed (%s), using x1", trunc(err.Error(), 100))
-	} else if r, ok := btcReturn(bars, time.Now().UnixMilli(), lb); ok {
-		c.ret, c.known = r, true
-	} else {
+	if !valid {
+		lb := cfg.LookbackDays * 24
+		var bars []qbar
+		var err error
+		if d.btcBarsFn != nil {
+			bars, src, err = d.btcBarsFn(ctx, lb+30)
+		} else {
+			bars, src, err = d.klinesQ(ctx, "BTCUSDT", "1h", lb+30)
+		}
+		if err == nil && d.Live != nil && src != "binance" {
+			err = fmt.Errorf("BTC candles came from %s, the live runner needs Binance", src)
+		}
+		if err != nil {
+			d.logf("btc_trend_size: BTC klines failed (%s), using x1", trunc(err.Error(), 100))
+		}
+		c.fetchedMS, c.bars, c.src, c.err = nowMS, bars, src, err
+	}
+	if c.err != nil {
+		return 0, false, c.src
+	}
+	r, ok := btcReturn(c.bars, nowMS, cfg.LookbackDays*24)
+	if !ok {
 		d.logf("btc_trend_size: not enough consecutive BTC 1h bars, using x1")
 	}
-	d.btcTrendC = c
-	return c.ret, c.known, c.src
+	return r, ok, c.src
 }
 
-// btcTrendMult is the risk multiplier for a rule signal (1 when the feature is off).
-func (d *Desk) btcTrendMult(ctx context.Context, signal string) (mult float64, note string) {
+// btcTrendMult is the risk multiplier for a rule signal (1 when the feature is off or the leg is not covered).
+func (d *Desk) btcTrendMult(ctx context.Context, signal, leg string, now time.Time) (mult float64, note string) {
 	bt := d.C.Rules.BTCTrend
-	if bt == nil || !bt.Enabled {
+	if bt == nil || !bt.Enabled || !bt.appliesToLeg(leg) {
 		return 1, ""
 	}
 	n := bt.norm()
 	if !(n.Side == "both" || (n.Side == "short" && signal == "SHORT") || (n.Side == "long" && signal == "LONG")) {
 		return 1, ""
 	}
-	ret, known, src := d.btcTrend(ctx, n)
+	ret, known, src := d.btcTrend(ctx, n, now)
 	m := bt.Mult(signal, ret, known)
 	if !known {
-		return 1, "btc7d n/a x1"
+		return 1, fmt.Sprintf("btc%dd n/a x1", n.LookbackDays)
 	}
 	return m, fmt.Sprintf("btc%dd %+.2f%% (%s) x%.2f", n.LookbackDays, 100*ret, src, m)
 }
@@ -129,7 +166,8 @@ func (d *Desk) BTCTrendDryRun(ctx context.Context) map[string]any {
 		return out
 	}
 	n := bt.norm()
-	ret, known, src := d.btcTrend(ctx, n)
+	ret, known, src := d.btcTrend(ctx, n, time.Now())
+	out["legs"] = n.Legs
 	out["side"], out["lookback_days"], out["up"], out["down"] = n.Side, n.LookbackDays, n.Up, n.Down
 	out["btc_return_pct"], out["btc_data_ok"], out["source"] = 100*ret, known, src
 	out["mult_short"], out["mult_long"] = bt.Mult("SHORT", ret, known), bt.Mult("LONG", ret, known)

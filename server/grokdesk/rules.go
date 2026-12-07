@@ -539,7 +539,7 @@ func (d *Desk) ruleEntry(ctx context.Context, s RuleSignal, barClose int64, now 
 	if risk <= 0 {
 		risk = rc.RiskPct
 	}
-	btcMult, btcNote := d.btcTrendMult(ctx, s.Signal)
+	btcMult, btcNote := d.btcTrendMult(ctx, s.Signal, s.Leg, now)
 	risk *= btcMult
 	notional := eq * risk / sl
 	maxMargin := eq * math.Min(rc.MaxMarginPct, st.MaxPositionPct) / 100
