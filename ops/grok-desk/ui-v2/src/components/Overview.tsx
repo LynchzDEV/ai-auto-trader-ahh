@@ -161,6 +161,18 @@ export function Overview({ snap, now, dual, activeId }: { snap: Snapshot; now: n
   const stag = (k: number) => (reduce ? 0 : 0.04 * k)
   return (
     <div className="space-y-1">
+      {live.length > 0 && (
+        <div className="mb-3 rounded-xl border border-red-500/50 bg-red-500/5 p-2">
+          <div className="flex items-center gap-2 px-1 pt-1">
+            <span className="rounded bg-red-600 px-2 py-0.5 text-[11px] font-bold tracking-wide text-white">REAL MONEY</span>
+            <span className="text-[13px] font-semibold text-red-300">Live Binance USDT-M futures</span>
+          </div>
+          <p className="px-1 pb-2 pt-1 text-[12px] text-zinc-400">Real money since Dec 7 2026, separate from the paper desks below and not in the paper totals. Read-only; no controls.</p>
+          <Card className="p-1">
+            {live.map((d, k) => <LiveRow key={d.id} d={d} snap={snap} now={now} i={idx(d)} active={activeId === d.id} pulse={freshly(d.id)} delay={stag(k)} />)}
+          </Card>
+        </div>
+      )}
       <RaceChart snap={snap} compact={dual} />
       {!dual && (
         <>
@@ -171,7 +183,7 @@ export function Overview({ snap, now, dual, activeId }: { snap: Snapshot; now: n
         </>
       )}
       <SectionTitle>Standings</SectionTitle>
-      <p className="px-1 pb-2 text-[12px] text-zinc-500">Paper desks only. Equity incl. unrealized, vs each desk&apos;s 1,000 start. The real-money test is listed separately and is not in this total.</p>
+      <p className="px-1 pb-2 text-[12px] text-zinc-500">Paper desks only. Equity incl. unrealized, vs each desk&apos;s 1,000 start. The real-money desk is listed separately at the top and is not in this total.</p>
       <Card className="p-1">
         {ranked.map((d, k) => <DeskRow key={d.id} d={d} snap={snap} now={now} rank={k + 1} i={idx(d)} active={activeId === d.id} pulse={freshly(d.id)} delay={stag(k)} />)}
         {bad.map((d) => (
@@ -180,16 +192,7 @@ export function Overview({ snap, now, dual, activeId }: { snap: Snapshot; now: n
           </a>
         ))}
       </Card>
-      {live.length > 0 && (
-        <>
-          <SectionTitle>Real money (LIVE)</SectionTitle>
-          <p className="px-1 pb-2 text-[12px] text-zinc-500">Not part of the paper standings or the combined paper total. Read-only; no controls. Real Binance futures since Dec 7 2026; equity vs a 153.6 USDT start.</p>
-          <Card className="p-1">
-            {live.map((d, k) => <LiveRow key={d.id} d={d} snap={snap} now={now} i={idx(d)} active={activeId === d.id} pulse={freshly(d.id)} delay={stag(k)} />)}
-          </Card>
-        </>
-      )}
-      <p className="px-1 pt-3 text-[12px] leading-relaxed text-zinc-600">Each paper desk is its own 1,000 USDT paper pool racing to 2,000. The real-money test is separate. Read-only. Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" className="underline underline-offset-4">TradingView</a>.</p>
+      <p className="px-1 pt-3 text-[12px] leading-relaxed text-zinc-600">Each paper desk is its own 1,000 USDT paper pool racing to 2,000. The real-money desk is separate. Read-only. Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" className="underline underline-offset-4">TradingView</a>.</p>
     </div>
   )
 }
@@ -219,7 +222,7 @@ function LiveRow({ d, snap, now, i, active, pulse, delay = 0 }: { d: Desk; snap:
       </div>
       <div className="text-right">
         <div className={cn('num text-[15px] font-semibold', tone(p))}>{sgn(p, 2, '%')}</div>
-        <div className="num text-[12px] text-zinc-500">{nf(d.account?.equity, 2)} / {nf(d.account?.initial_equity, 0)}</div>
+        <div className="num text-[12px] text-zinc-500">{nf(d.account?.equity, 2)} / {nf(d.account?.initial_equity, 2)}</div>
       </div>
       <ChevronRight className="size-4 text-zinc-600" />
     </motion.a>
