@@ -208,13 +208,14 @@ func TestRollDisabledIsNeverDue(t *testing.T) {
 	}
 }
 
+// pass 29: live-c roll risk 1.5 x0.75 global scale = 1.125
 func TestLiveCConfigHasDesk6RollLegs(t *testing.T) {
 	c, err := LoadConfig("../../ops/live-c/live-c.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := c.Rules.Roll
-	if r == nil || !r.Enabled || len(r.Legs) != 2 || r.RiskPct != 1.5 || r.Legs[1].WickATR != 2.5 || r.need() != 6060 {
+	if r == nil || !r.Enabled || len(r.Legs) != 2 || r.RiskPct != 1.125 || r.Legs[1].WickATR != 2.5 || r.need() != 6060 {
 		t.Fatalf("live-c rules.roll: %+v", r)
 	}
 }
