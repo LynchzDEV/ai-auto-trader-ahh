@@ -66,7 +66,7 @@
   "rules": {
     "enabled": true,
     "name": "hf_mirror_strict2x",
-    "risk_pct": 3.0,
+    "risk_pct": 2.25,
     "max_margin_pct": 15,
     "min_bars": 220,
     "top_n": 20,
@@ -92,7 +92,7 @@
         "trail_act_r": 0,
         "trail_dist_r": 0,
         "hold_mins": 480,
-        "risk_pct": 6.0
+        "risk_pct": 4.5
       },
       {
         "name": "W5_wick_fade",
@@ -106,7 +106,7 @@
         "trail_act_r": 0,
         "trail_dist_r": 0,
         "hold_mins": 480,
-        "risk_pct": 3.0
+        "risk_pct": 2.25
       }
     ],
     "btc_trend_size": {
@@ -124,7 +124,7 @@
     "roll": {
       "enabled": true,
       "_doc": "Native port of paper desk6 Minute Wick Fade (server/grokdesk/roll.go), judged every minute on rolling 1m-built bars, no mirror hop. Pass 18 backtest (NOT live): OOS Jul-Nov +264% / DD 46% vs current +125% / 46%, P2x 180d 61% vs 51%. Parity 5/5 desk6 entries.",
-      "risk_pct": 1.5,
+      "risk_pct": 1.125,
       "top_n": 20,
       "max_late_secs": 25,
       "max_backfill_per_min": 4,
@@ -184,6 +184,12 @@
       "lookback_days": 7,
       "down": 0.5,
       "_doc": "Pass 25 (2026-12-07, BACKTEST not live): when BTC's 7d return (last closed 1h bar at the source open vs 168 bars earlier, Binance prod candles) is < 0, mirrored paper-fast (H+F) LONG opens are sized x0.5. Shorts, desk10 cascade copies and native rule/roll legs unchanged. OOS Jul-Nov +272%/45% vs +264%/46%, P2x 180d 68% vs 61%, pkill 32% vs 39%."
-    }
+    },
+    "size_mult": {
+      "fast": 0.75,
+      "desk10": 0.75,
+      "*": 0.75
+    },
+    "_doc_size_mult": "Pass 29 (2026-12-07, BACKTEST not live): ALL-leg global risk x0.75. Mirrored paper fast/desk10 opens x0.75 (stacks with btc_long_gate); native rules risk_pct 3->2.25, W5_strict_x2 6->4.5, W5_wick_fade 3->2.25, roll 1.5->1.125. RUN margin @153.6 cap OOS Jul-Nov +318%/DD 40% vs +279%/50% (kill d115), P2x 180d 78-80% vs 67-68%, pkill 19-21% vs 32%, med 2x 58d vs 40d."
   }
 }
