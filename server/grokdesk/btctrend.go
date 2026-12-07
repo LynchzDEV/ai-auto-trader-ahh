@@ -98,6 +98,7 @@ type btcTrendCache struct {
 	bars      []qbar
 	src       string
 	err       error
+	logHour   int64
 }
 
 // btcTrend returns BTC's lookback return as of now: the last 1h bar fully closed at now versus lookback bars
@@ -156,6 +157,27 @@ func (d *Desk) btcTrendMult(ctx context.Context, signal, leg string, now time.Ti
 		return 1, fmt.Sprintf("btc%dd n/a x1", n.LookbackDays)
 	}
 	return m, fmt.Sprintf("btc%dd %+.2f%% (%s) x%.2f", n.LookbackDays, 100*ret, src, m)
+}
+
+// btcTrendStatus logs btc_trend_size's current reading on start and once per new closed hour.
+func (d *Desk) btcTrendStatus(ctx context.Context, now time.Time) {
+	bt := d.C.Rules.BTCTrend
+	if bt == nil || !bt.Enabled {
+		return
+	}
+	hour := now.UnixMilli() / h1
+	if d.btcTrendC.logHour == hour || now.UnixMilli()-hour*h1 < 2000 {
+		return
+	}
+	d.btcTrendC.logHour = hour
+	n := bt.norm()
+	ret, known, src := d.btcTrend(ctx, n, now)
+	if !known {
+		d.logf("btc_trend_size: on, side %s, legs %v, BTC data n/a -> x1", n.Side, n.Legs)
+		return
+	}
+	d.logf("btc_trend_size: on, BTC %dd return %+.2f%% (last closed 1h bar, %s) -> %s rule entries on legs %v x%.2f (shorts x%.2f)",
+		n.LookbackDays, 100*ret, src, n.Side, n.Legs, bt.Mult("LONG", ret, known), bt.Mult("SHORT", ret, known))
 }
 
 // BTCTrendDryRun reports what btc_trend_size would do right now (diagnostics, read-only).

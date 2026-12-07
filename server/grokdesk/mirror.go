@@ -113,6 +113,7 @@ func (d *Desk) mirrorSync(ctx context.Context, now time.Time) {
 		return
 	}
 	d.mirrorGateStatus(ctx, now)
+	d.btcTrendStatus(ctx, now)
 	mb, err := d.readMirror(now)
 	if err != nil {
 		if d.S.Cycles%12 == 0 {
