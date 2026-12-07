@@ -27,6 +27,22 @@ type MirrorConfig struct {
 	// fast / H+F desk) when BTC's trailing return is below 0. Shorts, other sources (desk10 cascade) and
 	// native rule/roll entries are never touched. Closes are unaffected (a scaled copy closes in full).
 	BTCLongGate *MirrorBTCGate `json:"btc_long_gate,omitempty"`
+	// SizeMult (pass 29, optional): per-source notional multiplier for mirrored opens, keyed by the position's
+	// src tag (fast | desk10); "*" applies to any source without its own key (including an empty src).
+	// Missing, zero or negative = x1. Applied on top of the btc_long_gate multiplier. Closes are unaffected.
+	//	"size_mult": {"fast": 0.75, "desk10": 0.75}
+	SizeMult map[string]float64 `json:"size_mult,omitempty"`
+}
+
+// mirrorSizeMult returns the configured size multiplier for a mirrored position's source (default 1).
+func (mc MirrorConfig) mirrorSizeMult(src string) float64 {
+	if m, ok := mc.SizeMult[src]; ok && m > 0 {
+		return m
+	}
+	if m, ok := mc.SizeMult["*"]; ok && m > 0 {
+		return m
+	}
+	return 1
 }
 
 // MirrorBTCGate: long multiplier x Down when BTC's LookbackDays return (last 1h bar closed at or before the
@@ -188,6 +204,14 @@ func (d *Desk) mirrorSync(ctx context.Context, now time.Time) {
 		notional := eq * share
 		gm, gnote := d.mirrorLongMult(ctx, p, side, now)
 		notional *= gm
+		sm := mc.mirrorSizeMult(p.Src)
+		notional *= sm
+		if sm != 1 {
+			if gnote != "" {
+				gnote += "; "
+			}
+			gnote += fmt.Sprintf("size_mult x%.2f", sm)
+		}
 		maxMargin := eq * math.Min(d.C.Rules.MaxMarginPct, d.S.Settings.MaxPositionPct) / 100
 		if maxMargin <= 0 {
 			maxMargin = eq * 0.15
