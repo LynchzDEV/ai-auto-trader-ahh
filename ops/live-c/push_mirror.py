@@ -2,7 +2,8 @@
 """Push the paper fast desk's open book (High Risk + Frequent) to the live-c runner as state/mirror.json.
 Since 2026-12-06 17:3x ICT (pass 16) the book also carries the paper desk10 (Cascade Short, AT-13 cascade continuation)
 positions, scaled to EXTRA_RISK_SCALE of desk10's share (desk10 risks 3.5%; 3/3.5 -> 3% on the runner) and expressed in
-fast-equity terms, because the runner sizes each copy as notional / book equity. If either ledger cannot be read the whole
+fast-equity terms, because the runner sizes each copy as notional / book equity. Since 2026-12-07 (pass 25) every
+position carries src ("fast" | "desk10") so the runner's mirror.btc_long_gate can scale only fast (H+F) longs. If either ledger cannot be read the whole
 push is skipped (a partial book would make the runner close live copies).
 
 Runs on the box. Reads the fast desk's SQLite ledger read-only and writes positions + equity over SSH
@@ -35,7 +36,7 @@ def book():
             mark = p.get("mark") or p["entry"]
             eq += p.get("margin", 0) + sgn * p["qty"] * (mark - p["entry"])
             pos.append(dict(symbol=p["symbol"], side=p["side"], entry=p["entry"], stop=p.get("stop", 0), take=p.get("take", 0),
-                            open_time=int(p["open_time"]), notional=p["qty"] * p["entry"]))
+                            open_time=int(p["open_time"]), notional=p["qty"] * p["entry"], src="fast"))
     finally:
         c.close()
     src = "fast"
@@ -50,7 +51,7 @@ def book():
                 continue
             share = float(p["notional"]) / eq10 * EXTRA_SCALE
             pos.append(dict(symbol=p["symbol"], side=p["side"], entry=p["entry"], stop=p["stop"], take=p.get("take") or 0,
-                            open_time=int(p["open_time"]), notional=share * eq))
+                            open_time=int(p["open_time"]), notional=share * eq, src="desk10"))
         src = "fast+desk10"
     return dict(updated_ms=int(time.time() * 1000), source=src, equity=round(eq, 4), positions=pos)
 

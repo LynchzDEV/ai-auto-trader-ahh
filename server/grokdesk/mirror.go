@@ -23,6 +23,35 @@ type MirrorConfig struct {
 	MaxAgeMins   int     `json:"max_age_mins"`       // only copy source positions opened within this window (default 1440)
 	MaxShare     float64 `json:"max_notional_share"` // cap notional / equity of one copied position (default 2.5)
 	EverySecs    int     `json:"every_secs"`         // default 15
+	// BTCLongGate (pass 25, opt-in): scale mirrored LONG opens from the gated sources (default the paper
+	// fast / H+F desk) when BTC's trailing return is below 0. Shorts, other sources (desk10 cascade) and
+	// native rule/roll entries are never touched. Closes are unaffected (a scaled copy closes in full).
+	BTCLongGate *MirrorBTCGate `json:"btc_long_gate,omitempty"`
+}
+
+// MirrorBTCGate: long multiplier x Down when BTC's LookbackDays return (last 1h bar closed at or before the
+// source position's open time vs the close LookbackDays*24 bars earlier, Binance production candles) is < 0.
+//
+//	"btc_long_gate": {"enabled": true, "sources": ["fast"], "lookback_days": 7, "down": 0.5}
+type MirrorBTCGate struct {
+	Enabled      bool     `json:"enabled"`
+	Sources      []string `json:"sources,omitempty"`       // mirror position src tags to gate (default ["fast"])
+	LookbackDays int      `json:"lookback_days,omitempty"` // default 7
+	Down         float64  `json:"down,omitempty"`          // default 0.5
+}
+
+func (g *MirrorBTCGate) norm() MirrorBTCGate {
+	n := *g
+	if len(n.Sources) == 0 {
+		n.Sources = []string{"fast"}
+	}
+	if n.LookbackDays <= 0 {
+		n.LookbackDays = 7
+	}
+	if n.Down <= 0 {
+		n.Down = 0.5
+	}
+	return n
 }
 
 type MirrorPos struct {
@@ -33,6 +62,7 @@ type MirrorPos struct {
 	Take     float64 `json:"take"`
 	OpenMS   int64   `json:"open_time"`
 	Notional float64 `json:"notional"`
+	Src      string  `json:"src,omitempty"` // source desk of this position (fast | desk10); empty from old pushers
 }
 
 type MirrorBook struct {
@@ -82,6 +112,7 @@ func (d *Desk) mirrorSync(ctx context.Context, now time.Time) {
 	if d.Live != nil && d.Live.stopped != "" {
 		return
 	}
+	d.mirrorGateStatus(ctx, now)
 	mb, err := d.readMirror(now)
 	if err != nil {
 		if d.S.Cycles%12 == 0 {
@@ -154,6 +185,8 @@ func (d *Desk) mirrorSync(ctx context.Context, now time.Time) {
 		eq, _ := d.B.Equity(d.B.Marks)
 		share := math.Min(p.Notional/mb.Equity, maxShare)
 		notional := eq * share
+		gm, gnote := d.mirrorLongMult(ctx, p, side, now)
+		notional *= gm
 		maxMargin := eq * math.Min(d.C.Rules.MaxMarginPct, d.S.Settings.MaxPositionPct) / 100
 		if maxMargin <= 0 {
 			maxMargin = eq * 0.15
@@ -173,6 +206,9 @@ func (d *Desk) mirrorSync(ctx context.Context, now time.Time) {
 		id := mirrorPrefix + k
 		dc := Decision{Symbol: p.Symbol, Action: act, Confidence: 99, Leverage: lev, SizePct: round(size, 3), SL: p.Stop, TP: p.Take,
 			Mirror: true, Reason: fmt.Sprintf("mirror of %s %s %s opened %s (entry %.6g)", mb.Source, p.Symbol, side, time.UnixMilli(p.OpenMS).UTC().Format(time.RFC3339), p.Entry)}
+		if gnote != "" {
+			dc.Reason += "; " + gnote
+		}
 		d.S.MirrorSeen[k]++
 		changed = true
 		if err := d.preCheckEntry(dc); err != nil {
@@ -183,10 +219,10 @@ func (d *Desk) mirrorSync(ctx context.Context, now time.Time) {
 			}
 			continue
 		}
-		d.execEntry(ctx, PendingEntry{Key: id + "/" + p.Symbol, RequestID: id, D: dc, AcceptedAt: now.UnixMilli(), ExecuteAt: now.UnixMilli()})
+		d.mirrorExec(ctx, PendingEntry{Key: id + "/" + p.Symbol, RequestID: id, D: dc, AcceptedAt: now.UnixMilli(), ExecuteAt: now.UnixMilli()})
 		if pos := d.B.Positions[p.Symbol]; pos != nil {
 			d.S.MirrorSeen[k] = 3
-			d.logf("mirror: opened %s %s like %s (share %.2f of equity, %dx)", p.Symbol, side, mb.Source, share, lev)
+			d.logf("mirror: opened %s %s like %s src=%s (share %.2f of equity x%.2f, %dx)%s", p.Symbol, side, mb.Source, p.Src, share, gm, lev, wrapNote(gnote))
 		} else if r := d.lastResult(id); r != "" {
 			d.logf("mirror: %s %s not opened: %s", p.Symbol, side, r)
 			if strings.Contains(r, "skipped_") || strings.Contains(r, "wrong side") || strings.Contains(r, "risk/reward") {

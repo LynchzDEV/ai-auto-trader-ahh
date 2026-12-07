@@ -46,7 +46,11 @@ type Desk struct {
 	Tradable func(ctx context.Context) (map[string]bool, error)
 
 	mirrorAt time.Time
-	roll     *rollState
+	mbtc     mirrorBTCCache
+	// test hooks (nil in production)
+	btcBarsFn    func(ctx context.Context, limit int) ([]qbar, string, error)
+	mirrorExecFn func(ctx context.Context, p PendingEntry)
+	roll         *rollState
 }
 
 // Open loads config-independent runtime pieces: ledger, state, market client.

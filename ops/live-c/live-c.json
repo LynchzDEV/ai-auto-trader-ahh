@@ -163,6 +163,15 @@
     "max_stale_secs": 90,
     "max_age_mins": 2880,
     "max_notional_share": 2.5,
-    "every_secs": 15
+    "every_secs": 15,
+    "btc_long_gate": {
+      "enabled": true,
+      "sources": [
+        "fast"
+      ],
+      "lookback_days": 7,
+      "down": 0.5,
+      "_doc": "Pass 25 (2026-12-07, BACKTEST not live): when BTC's 7d return (last closed 1h bar at the source open vs 168 bars earlier, Binance prod candles) is < 0, mirrored paper-fast (H+F) LONG opens are sized x0.5. Shorts, desk10 cascade copies and native rule/roll legs unchanged. OOS Jul-Nov +272%/45% vs +264%/46%, P2x 180d 68% vs 61%, pkill 32% vs 39%."
+    }
   }
 }

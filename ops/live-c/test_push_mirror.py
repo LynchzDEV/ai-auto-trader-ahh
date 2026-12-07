@@ -15,7 +15,9 @@ assert b["source"] == "fast+desk10" and abs(b["equity"] - 1050) < 1e-9, b
 x = [p for p in b["positions"] if p["symbol"] == "XUSDT"][0]
 # desk10 share 350/1050 * 3/3.5 = 0.2857 of equity, expressed on fast equity 1050
 assert abs(x["notional"] / b["equity"] - 350 / 1050 * 3 / 3.5) < 1e-9, x
-assert x["side"] == "short" and x["stop"] == 2.1 and x["open_time"] == 2
+assert x["side"] == "short" and x["stop"] == 2.1 and x["open_time"] == 2 and x["src"] == "desk10"
+h = [p for p in b["positions"] if p["symbol"] == "HUSDT"][0]
+assert h["src"] == "fast", h
 open(led, "w").write("{broken")
 try:
     pm.book(); raise SystemExit("expected failure on unreadable extra ledger")
