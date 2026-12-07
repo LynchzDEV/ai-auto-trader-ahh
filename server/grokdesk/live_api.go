@@ -741,8 +741,17 @@ func (c *LiveClient) ResolveFill(ctx context.Context, sym string, fill ExFill) (
 			}
 		}
 	}
-	if fill.AvgPrice <= 0 && fill.OrderID > 0 {
-		if trs, err := c.Trades(ctx, sym, 0); err == nil {
+	// userTrades can lag the order reply: look back 2 minutes (the default window without startTime can
+	// miss a fresh fill) and retry a few times before giving up (liveReconcile backfills entry later anyway).
+	for try := 0; fill.AvgPrice <= 0 && fill.OrderID > 0 && try < resolveFillTries; try++ {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+				return fill, nil
+			case <-time.After(resolveFillWait):
+			}
+		}
+		if trs, err := c.Trades(ctx, sym, time.Now().Add(-2*time.Minute).UnixMilli()); err == nil {
 			if avg, qty := vwapOf(trs, fill.OrderID); qty > 0 {
 				fill.AvgPrice = avg
 				if fill.Qty <= 0 {
@@ -753,6 +762,10 @@ func (c *LiveClient) ResolveFill(ctx context.Context, sym string, fill ExFill) (
 	}
 	return fill, nil
 }
+
+const resolveFillTries = 3
+
+var resolveFillWait = 300 * time.Millisecond
 
 func vwapOf(trs []ExTrade, orderID int64) (avg, qty float64) {
 	var v float64

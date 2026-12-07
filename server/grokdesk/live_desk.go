@@ -757,6 +757,12 @@ func (d *Desk) liveReconcile(ctx context.Context, now time.Time) {
 			if math.Abs(math.Abs(ep.Amt)-lp.Qty) > lp.Qty*0.02 {
 				l.logf("WARN %s exchange qty %g differs from recorded %g", s, ep.Amt, lp.Qty)
 			}
+			if lp.Entry <= 0 && ep.Entry > 0 {
+				// the entry reply had no avg price and ResolveFill missed it: take the exchange's entry price
+				lp.Entry = ep.Entry
+				l.save()
+				l.logf("backfilled %s entry %g from the exchange position", s, ep.Entry)
+			}
 		}
 	}
 	for s := range on {
