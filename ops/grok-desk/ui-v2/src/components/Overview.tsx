@@ -187,7 +187,7 @@ export function Overview({ snap, now, dual, activeId }: { snap: Snapshot; now: n
         </>
       )}
       <SectionTitle>Standings</SectionTitle>
-      <p className="px-1 pb-2 text-[12px] text-zinc-500">Paper desks only. Equity incl. unrealized, vs each desk&apos;s 1,000 start. The real-money desk is listed separately at the top and is not in this total.</p>
+      <p className="px-1 pb-2 text-[12px] text-zinc-500">Paper desks only. Equity incl. unrealized, vs each desk&apos;s start (150 USDT since the Dec 8 reset). The real-money desk is listed separately at the top and is not in this total.</p>
       <Card className="p-1">
         {ranked.map((d, k) => <DeskRow key={d.id} d={d} snap={snap} now={now} rank={k + 1} i={idx(d)} active={activeId === d.id} pulse={freshly(d.id)} delay={stag(k)} />)}
         {bad.map((d) => (
@@ -196,7 +196,7 @@ export function Overview({ snap, now, dual, activeId }: { snap: Snapshot; now: n
           </a>
         ))}
       </Card>
-      <p className="px-1 pt-3 text-[12px] leading-relaxed text-zinc-600">Each paper desk is its own 1,000 USDT paper pool racing to 2,000. The real-money desk is separate. Read-only. Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" className="underline underline-offset-4">TradingView</a>.</p>
+      <p className="px-1 pt-3 text-[12px] leading-relaxed text-zinc-600">Each paper desk is its own 150 USDT paper pool racing to 300, filled and sized like the real-money desk. The real-money desk is separate. Read-only. Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" className="underline underline-offset-4">TradingView</a>.</p>
     </div>
   )
 }

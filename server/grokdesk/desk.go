@@ -82,6 +82,7 @@ func Open(c *Config, lg *log.Logger) (*Desk, error) {
 	}
 	d := &Desk{C: c, S: st, M: &Market{Base: c.BaseURL}, Store: store, B: b, Ind: defaultInd(c),
 		tick: map[string]Ticker{}, oiCache: map[string]oiEntry{}, logger: lg, tradesLog: len(b.Trades)}
+	d.applyRealism()
 	if st.PeakEquity <= 0 {
 		eq, _ := b.Equity(b.Marks)
 		st.PeakEquity = eq
@@ -408,7 +409,11 @@ func (d *Desk) managePosition(sym string, closed []feed.Candle, now time.Time) {
 		d.closePos(sym, pos.Liq, nowMS, "liquidation")
 		return
 	case pos.Stop > 0 && ((pos.Side == "long" && px <= pos.Stop) || (pos.Side == "short" && px >= pos.Stop)):
-		d.closePos(sym, px, nowMS, stopReason(m))
+		spx := px
+		if d.B.Real != nil {
+			spx = pos.Stop // the exchange stop triggers at the stop; the measured stop slippage is added by the broker
+		}
+		d.closePos(sym, spx, nowMS, stopReason(m))
 		return
 	case paper.TakeHit(pos.Side, pos.Take, px, d.B.TakeThrough):
 		tpx := px

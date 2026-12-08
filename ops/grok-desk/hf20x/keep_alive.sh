@@ -40,7 +40,7 @@ case "${1:-start}" in
     ;;
   restart)
     "$SELF" stop; sleep 2
-    ( cd /workspace/live-c/server && go build -o /home/box/ahh/server/bin/grokdesk-hf20x ./cmd/grokdesk ) || exit 1
+    ( cd /workspace/paper-realism/wt/server && go build -o /home/box/ahh/server/bin/grokdesk-hf20x ./cmd/grokdesk ) || exit 1   # pass 43: realism build
     "$SELF" start
     ;;
   status)

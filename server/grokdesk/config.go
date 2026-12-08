@@ -133,6 +133,7 @@ type Config struct {
 	Caps               Caps          `json:"caps"`
 	Live               LiveConfig    `json:"live"`
 	Mirror             MirrorConfig  `json:"mirror"`
+	Realism            RealismConfig `json:"realism"`
 	// SettingsDefaults overrides the settings derived from the strategy file (same keys as Settings).
 	SettingsDefaults map[string]json.RawMessage `json:"settings_defaults"`
 
@@ -251,6 +252,7 @@ func LoadConfig(path string) (*Config, error) {
 	def(&k.MaxTPPct, 100)
 	defI(&k.MaxDecisionTTLMins, 30)
 	cfg.Live.normalize()
+	cfg.Realism.normalize()
 	return cfg, nil
 }
 

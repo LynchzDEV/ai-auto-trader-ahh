@@ -3,7 +3,7 @@
   "strategy_file": "palm-strategy.json",
   "db_path": "state/paper-grok.db",
   "kill_file": "state/KILL",
-  "initial_equity": 1000,
+  "initial_equity": 150,
   "fee_bps": 4,
   "slippage_bps": 8,
   "cycle_minutes": 5,
@@ -132,5 +132,20 @@
       "up": 1.5,
       "down": 0.5
     }
+  },
+  "realism": {
+    "enabled": true,
+    "taker_fee_bps": 5,
+    "maker_fee_bps": 2,
+    "entry_slip_bps": 0,
+    "stop_slip_bps": 25,
+    "exit_slip_bps": 5,
+    "tp_through_bps": 2,
+    "exchange_rules": true,
+    "capital_cap_usdt": 150,
+    "free_margin_pct": 15,
+    "max_leverage": 10,
+    "min_notional_buffer": 1.02,
+    "since": "2026-12-08 19:37 ICT"
   }
 }

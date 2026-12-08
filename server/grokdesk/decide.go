@@ -365,6 +365,17 @@ func (d *Desk) execEntry(ctx context.Context, p PendingEntry) {
 		side = "short"
 	}
 	now := time.Now().UTC()
+	if d.Live == nil && d.B.Real != nil {
+		rf, rerr := d.realEntry(dc.Symbol, side, eq, notional, mark, lev, stop, take)
+		if rerr != nil {
+			fail("paper realism (live-c would skip): %v", rerr)
+			return
+		}
+		notional, lev, stop, take = rf.Notional, rf.Lev, rf.Stop, rf.Take
+		if rf.Note != "" {
+			notes += " " + rf.Note
+		}
+	}
 	var lp *LivePlan
 	if d.Live != nil {
 		if d.M.Sources["premium"] != "binance" {

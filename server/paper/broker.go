@@ -76,6 +76,38 @@ type Broker struct {
 	// TakeThrough (fraction, e.g. 0.0002 = 2 bps) makes the take-profit need a trade-through: the price must go
 	// this far past the target. Set by a live desk whose exchange target is a resting limit; not persisted.
 	TakeThrough float64 `json:"-"`
+	// Real holds the live-execution model of a paper desk (see Realism). Nil keeps the legacy model
+	// (fee_bps + slippage_bps on every fill). Not persisted: the desk sets it from its config at start.
+	Real *Realism `json:"-"`
+}
+
+// Realism models how live-c's real Binance orders fill, measured on its real fills (pass 43, Dec 8 2026):
+// market entries and stop exits pay the taker fee, the reduce-only post-only take-profit limit pays the maker
+// fee and fills exactly at the target (only once price trades through it), stop exits fill StopSlip worse than
+// the trigger, other market exits (time limit, signal, kill) pay ExitSlip.
+type Realism struct {
+	TakerRate float64 // fraction, e.g. 0.0005 = 5 bps
+	MakerRate float64 // fraction, e.g. 0.0002 = 2 bps
+	EntrySlip float64 // fraction, adverse on market entries
+	StopSlip  float64 // fraction, adverse past the stop trigger (or past a gapped open)
+	ExitSlip  float64 // fraction, adverse on other market exits
+}
+
+// exitFill returns the exit price and fee rate for a close at mid with this reason.
+func (b *Broker) exitFill(side string, mid float64, reason string) (float64, float64) {
+	r := b.Real
+	if r == nil {
+		return adverse(mid, side, false, b.Slippage), b.FeeRate
+	}
+	switch reason {
+	case "take_profit":
+		return mid, r.MakerRate // resting limit at the target: exact price, maker fee
+	case "stop_loss", "trailing_stop":
+		return adverse(mid, side, false, r.StopSlip), r.TakerRate
+	case "liquidation":
+		return mid, r.TakerRate
+	}
+	return adverse(mid, side, false, r.ExitSlip), r.TakerRate
 }
 
 // NewBroker creates a flat account. feeBps and slippageBps are basis points.
@@ -224,10 +256,14 @@ func (b *Broker) Open(symbol, side string, notional, mid float64, leverage int, 
 	if leverage <= 0 {
 		leverage = 1
 	}
-	fill := adverse(mid, side, true, b.Slippage)
+	slip, rate := b.Slippage, b.FeeRate
+	if b.Real != nil {
+		slip, rate = b.Real.EntrySlip, b.Real.TakerRate
+	}
+	fill := adverse(mid, side, true, slip)
 	qty := notional / fill
 	margin := notional / float64(leverage)
-	fee := notional * b.FeeRate
+	fee := notional * rate
 	if margin+fee > b.Cash+1e-8 {
 		return nil, fmt.Errorf("insufficient cash: need %.2f have %.2f", margin+fee, b.Cash)
 	}
@@ -262,14 +298,14 @@ func (b *Broker) Close(symbol string, mid float64, ts int64, reason string) (*Tr
 	if mid <= 0 {
 		return nil, fmt.Errorf("price must be positive")
 	}
-	exit := adverse(mid, pos.Side, false, b.Slippage)
+	exit, exitRate := b.exitFill(pos.Side, mid, reason)
 	var gross float64
 	if pos.Side == "long" {
 		gross = (exit - pos.Entry) * pos.Qty
 	} else {
 		gross = (pos.Entry - exit) * pos.Qty
 	}
-	exitFee := exit * pos.Qty * b.FeeRate
+	exitFee := exit * pos.Qty * exitRate
 	net := gross - pos.EntryFee - exitFee - pos.Funding
 	b.Cash += pos.Margin + gross - exitFee
 	b.Fees += exitFee

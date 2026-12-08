@@ -21,7 +21,8 @@ import (
 // fails. With no list at all the Gate path fails closed (it never means "all Gate symbols").
 
 const (
-	universeMaxAge   = 24 * time.Hour
+	// One exchangeInfo call per hour (weight 1) so delisted or halted coins drop out the same hour (was 24h).
+	universeMaxAge   = time.Hour
 	universeMinRetry = 10 * time.Minute
 )
 
@@ -37,6 +38,17 @@ type universeFile struct {
 	Source    string   `json:"source"`
 	Filter    string   `json:"filter"`
 	Symbols   []string `json:"symbols"`
+	// Rules are the exchange filters of each listed symbol (tick, lot step, min qty/notional). The paper
+	// realism model rounds orders with them exactly like the live runner. Absent in files written before Dec 8 2026.
+	Rules map[string]uniRule `json:"rules,omitempty"`
+}
+
+type uniRule struct {
+	Tick        float64 `json:"tick"`
+	Step        float64 `json:"step"`
+	MinQty      float64 `json:"min_qty"`
+	MaxQty      float64 `json:"max_qty"`
+	MinNotional float64 `json:"min_notional"`
 }
 
 var uni struct {
@@ -45,6 +57,7 @@ var uni struct {
 	mod      time.Time
 	size     int64
 	set      map[string]bool
+	rules    map[string]uniRule
 	fetched  int64
 	lastTry  time.Time
 	triedFor string
@@ -77,8 +90,20 @@ func loadUniverse() (map[string]bool, int64) {
 	for _, s := range f.Symbols {
 		set[s] = true
 	}
-	uni.path, uni.mod, uni.size, uni.set, uni.fetched = p, fi.ModTime(), fi.Size(), set, f.FetchedMS
+	uni.path, uni.mod, uni.size, uni.set, uni.fetched, uni.rules = p, fi.ModTime(), fi.Size(), set, f.FetchedMS, f.Rules
 	return set, f.FetchedMS
+}
+
+// symRulesCached returns the cached exchange filters of sym from the universe file (ok=false when unknown).
+func symRulesCached(sym string) (SymRules, bool) {
+	loadUniverse()
+	uni.Lock()
+	defer uni.Unlock()
+	r, ok := uni.rules[sym]
+	if !ok || !uni.set[sym] {
+		return SymRules{}, false
+	}
+	return SymRules{Symbol: sym, Status: "TRADING", Step: r.Step, MinQty: r.MinQty, MaxQty: r.MaxQty, Tick: r.Tick, MinNotional: r.MinNotional}, true
 }
 
 // tradableSet is nil when no list is available.
@@ -128,25 +153,45 @@ func (m *Market) RefreshUniverse(ctx context.Context) error {
 	uni.lastTry = time.Now()
 	uni.Unlock()
 	b := &Market{Base: m.Base, HTTP: m.HTTP, Tries: 1}
+	var raw json.RawMessage
+	if err := b.get(ctx, "/fapi/v1/exchangeInfo", url.Values{}, &raw); err != nil {
+		return fmt.Errorf("exchangeInfo (keeping cached universe): %w", err)
+	}
 	var info struct {
 		Symbols []exInfoSym `json:"symbols"`
 	}
-	if err := b.get(ctx, "/fapi/v1/exchangeInfo", url.Values{}, &info); err != nil {
-		return fmt.Errorf("exchangeInfo (keeping cached universe): %w", err)
+	if err := json.Unmarshal(raw, &info); err != nil {
+		return fmt.Errorf("exchangeInfo decode (keeping cached universe): %w", err)
 	}
 	syms := parseExchangeInfo(info.Symbols)
 	if len(syms) < 50 {
 		return fmt.Errorf("exchangeInfo returned only %d tradable perps; keeping cached universe", len(syms))
 	}
 	f := universeFile{FetchedMS: time.Now().UnixMilli(), Source: m.Base + "/fapi/v1/exchangeInfo",
-		Filter: "contractType in (PERPETUAL,TRADIFI_PERPETUAL), status=TRADING, quoteAsset=USDT", Symbols: syms}
-	raw, _ := json.Marshal(f)
+		Filter: "contractType in (PERPETUAL,TRADIFI_PERPETUAL), status=TRADING, quoteAsset=USDT", Symbols: syms,
+		Rules: universeRules(raw, syms)}
+	out, _ := json.Marshal(f)
 	p := universePath()
 	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+	if err := os.WriteFile(tmp, out, 0o644); err != nil {
 		return err
 	}
 	return os.Rename(tmp, p)
+}
+
+// universeRules keeps the exchange filters of the listed symbols (nil if exchangeInfo cannot be parsed for rules).
+func universeRules(raw []byte, syms []string) map[string]uniRule {
+	all, err := parseRules(raw)
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]uniRule, len(syms))
+	for _, s := range syms {
+		if r, ok := all[s]; ok {
+			out[s] = uniRule{Tick: r.Tick, Step: r.Step, MinQty: r.MinQty, MaxQty: r.MaxQty, MinNotional: r.MinNotional}
+		}
+	}
+	return out
 }
 
 // markoutPrice picks a sane exit price for a position on a non-Binance symbol: Binance mark if it has one,

@@ -16,6 +16,7 @@ DESKS = [
  dict(id="hf",   dir=OPS+"/hf",     port=8089, kind="go",    sup="grok-desk/hf/keep_alive.sh supervise",   proc="bin/grokdesk-hf run --config "+OPS+"/hf/desk.json",     cyc=300, stuck=900,  start=[OPS+"/hf/keep_alive.sh","start"], db="state/paper-hf.db"),
  dict(id="fast", dir=OPS+"/fast",   port=8090, kind="go",    sup="grok-desk/fast/keep_alive.sh supervise", proc="bin/grokdesk-fast run --config "+OPS+"/fast/desk.json", cyc=300, stuck=900,  start=[OPS+"/fast/keep_alive.sh","start"], db="state/paper-fast.db"),
  dict(id="w5",   dir=OPS+"/w5",     port=8098, kind="go",    sup="grok-desk/w5/keep_alive.sh supervise",   proc="bin/grokdesk-w5 run --config "+OPS+"/w5/desk.json",     cyc=300, stuck=900,  start=[OPS+"/w5/keep_alive.sh","start"], db="state/paper-w5.db"),
+ dict(id="livec-twin", dir=OPS+"/livec-twin", port=8102, kind="go", sup="grok-desk/livec-twin/keep_alive.sh supervise", proc="bin/grokdesk-livec-twin run --config "+OPS+"/livec-twin/desk.json", cyc=300, stuck=900, start=[OPS+"/livec-twin/keep_alive.sh","start"], db="state/paper-livec-twin.db"),   # pass 43: paper twin of real-money live-c
  dict(id="hf20x", dir=OPS+"/hf20x", port=8101, kind="go",    sup="grok-desk/hf20x/keep_alive.sh supervise", proc="bin/grokdesk-hf20x run --config "+OPS+"/hf20x/desk.json", cyc=300, stuck=900,  start=[OPS+"/hf20x/keep_alive.sh","start"], db="state/paper-hf20x.db"),
 ]
 def pdesks():
@@ -103,7 +104,13 @@ def backup():
         try:
             if d["kind"] == "go":
                 src = sqlite3.connect("file:"+d["dir"]+"/"+d["db"]+"?mode=ro", uri=True, timeout=20); dst = sqlite3.connect(out+"/"+os.path.basename(d["db"]))
-                src.backup(dst); dst.close(); src.close()
+                # Take the read lock first (honours timeout=20, raises if the desk holds a write lock);
+                # Python's backup() alone retries SQLITE_BUSY forever and hung the watch loop (2026-12-06 08:52).
+                try:
+                    src.execute("BEGIN"); src.execute("SELECT count(*) FROM sqlite_master").fetchone()
+                    src.backup(dst)
+                finally:
+                    dst.close(); src.close()
                 shutil.copy2(d["dir"]+"/state/state.json", out)
             else:
                 for f in ("state/ledger.json","desk.json"): shutil.copy2(d["dir"]+"/"+f, out)

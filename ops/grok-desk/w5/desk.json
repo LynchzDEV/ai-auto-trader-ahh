@@ -3,7 +3,7 @@
   "strategy_file": "palm-strategy.json",
   "db_path": "state/paper-w5.db",
   "kill_file": "state/KILL",
-  "initial_equity": 1000,
+  "initial_equity": 150,
   "fee_bps": 4,
   "slippage_bps": 8,
   "cycle_minutes": 5,
@@ -64,8 +64,8 @@
   },
   "rules": {
     "enabled": true,
-    "name": "w5_strict_3pct",
-    "risk_pct": 3.0,
+    "name": "w5_strict_5pct_at31",
+    "risk_pct": 5.0,
     "max_margin_pct": 15,
     "min_bars": 220,
     "top_n": 20,
@@ -89,8 +89,23 @@
         "trail_act_r": 0,
         "trail_dist_r": 0,
         "hold_mins": 480,
-        "risk_pct": 3.0
+        "risk_pct": 5.0
       }
     ]
+  },
+  "realism": {
+    "enabled": true,
+    "taker_fee_bps": 5,
+    "maker_fee_bps": 2,
+    "entry_slip_bps": 0,
+    "stop_slip_bps": 25,
+    "exit_slip_bps": 5,
+    "tp_through_bps": 2,
+    "exchange_rules": true,
+    "capital_cap_usdt": 150,
+    "free_margin_pct": 15,
+    "max_leverage": 10,
+    "min_notional_buffer": 1.02,
+    "since": "2026-12-08 19:37 ICT"
   }
 }

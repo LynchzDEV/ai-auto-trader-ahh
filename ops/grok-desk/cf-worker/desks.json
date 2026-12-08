@@ -105,6 +105,14 @@
       "self_served": true
     },
     {
+      "id": "livec-twin",
+      "label": "Paper: live-c twin (real fills)",
+      "config": "livec-twin/desk.json",
+      "port": 8102,
+      "versions": "livec-twin/versions",
+      "color": "#fcd34d"
+    },
+    {
       "id": "live-c",
       "label": "REAL: H+F mirror + strict 2x (testnet)",
       "config": "live-c/live-c.json",

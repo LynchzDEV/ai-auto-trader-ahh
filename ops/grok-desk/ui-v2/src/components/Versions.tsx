@@ -31,7 +31,7 @@ function Past({ v }: { v: Version }) {
 export function Versions({ snap, now }: { snap: Snapshot; now: number }) {
   return (
     <div className="space-y-3">
-      <p className="px-1 pt-1 text-[13px] text-zinc-500">Each reset to 1,000 USDT or redeploy starts a new numbered version. Past versions keep their trades.</p>
+      <p className="px-1 pt-1 text-[13px] text-zinc-500">Each reset or redeploy starts a new numbered version. Past versions keep their trades.</p>
       {snap.desks.map((d, i) => {
         const V = d.version || {}, f = freshOf(d, snap, now)
         return (
