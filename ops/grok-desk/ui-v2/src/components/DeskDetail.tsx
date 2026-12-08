@@ -104,7 +104,7 @@ export function DeskDetail({ snap, id, now }: { snap: Snapshot; id: string; now:
     <motion.div key={d.id} className="@container" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
       <div className="flex items-center gap-2 px-1 pt-2">
         <span className="size-2.5 rounded-full" style={{ background: colorOf(d, i) }} />
-        <motion.h1 layoutId={'desk-name-' + d.id} className="truncate text-[17px] font-semibold">{longName(d)}</motion.h1>
+        <h1 className="truncate text-[17px] font-semibold">{longName(d)}</h1>
         {isLive(d) && liveModeOf(d) && <Badge tone={liveModeOf(d) === 'LIVE' ? 'bad' : liveModeOf(d) === 'TESTNET' ? 'warn' : 'neutral'}>{liveModeOf(d)}</Badge>}
         {f.flag && <Badge tone="bad">{f.flag}</Badge>}
         <span className="ml-auto flex min-w-0 flex-col items-end gap-0.5 text-[12px] text-zinc-500 sm:flex-row sm:items-center sm:gap-2">

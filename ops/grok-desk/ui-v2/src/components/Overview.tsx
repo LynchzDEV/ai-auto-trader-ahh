@@ -107,7 +107,7 @@ export function DeskCard({ d, snap, now, leader, i, pulse, delay = 0 }: { d: Des
       {leader && <BorderBeam size={90} duration={7} colorFrom="#34d399" colorTo="#8b9dff" borderWidth={1.5} />}
       <div className="flex items-center gap-2">
         <span className="size-2.5 rounded-full" style={{ background: colorOf(d, i) }} />
-        <motion.span layoutId={'desk-name-' + d.id} className="truncate text-[15px] font-semibold">{shortName(d)}</motion.span>
+        <span className="truncate text-[15px] font-semibold">{shortName(d)}</span>
         {leader && <Badge className="bg-emerald-400/10 text-emerald-300">Leading</Badge>}
         {f.flag && <Badge tone="bad">{f.flag}</Badge>}
         <span className="ml-auto"><Dot live={f.live} /></span>
@@ -137,7 +137,7 @@ export function DeskRow({ d, snap, now, rank, i, active, pulse, delay = 0 }: { d
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="size-2 rounded-full" style={{ background: colorOf(d, i) }} />
-          <motion.span layoutId={active ? 'desk-name-' + d.id : undefined} className="truncate text-[15px] font-medium">{shortName(d)}</motion.span>
+          <span className="truncate text-[15px] font-medium">{shortName(d)}</span>
           <Dot live={f.live} className="ml-0.5" />
           {f.flag && <Badge tone="bad">{f.flag}</Badge>}
         </div>
