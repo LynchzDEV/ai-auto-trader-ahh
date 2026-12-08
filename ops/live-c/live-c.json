@@ -92,7 +92,7 @@
         "trail_act_r": 0,
         "trail_dist_r": 0,
         "hold_mins": 480,
-        "risk_pct": 4.5
+        "risk_pct": 3.375
       },
       {
         "name": "W5_wick_fade",
@@ -106,7 +106,7 @@
         "trail_act_r": 0,
         "trail_dist_r": 0,
         "hold_mins": 480,
-        "risk_pct": 2.25
+        "risk_pct": 1.6875
       }
     ],
     "btc_trend_size": {
@@ -124,7 +124,7 @@
     "roll": {
       "enabled": true,
       "_doc": "Native port of paper desk6 Minute Wick Fade (server/grokdesk/roll.go), judged every minute on rolling 1m-built bars, no mirror hop. Pass 18 backtest (NOT live): OOS Jul-Nov +264% / DD 46% vs current +125% / 46%, P2x 180d 61% vs 51%. Parity 5/5 desk6 entries.",
-      "risk_pct": 1.125,
+      "risk_pct": 1.6875,
       "top_n": 20,
       "max_late_secs": 25,
       "max_backfill_per_min": 4,
@@ -166,9 +166,10 @@
     "go_file": "/home/desk/LIVE_GO",
     "tick_secs": 15,
     "min_notional_buffer": 1.02,
-    "free_margin_pct": 15
+    "free_margin_pct": 15,
+    "tp_mode": "limit"
   },
-  "_doc": "Desk C live runner config. Rules/legs/scanner/settings are copied from the paper 'fast' desk (High Risk + Frequent (wide)), sha256 of the source desk.json 4dc8fc2f...; changed: name, db_path (shadow ledger), initial_equity 150, fee_bps 5 (Binance taker), base_url fapi.binance.com, caps.max_drawdown_pct 30, live block, free_margin_pct 15 (margin budget inside the 150 cap, independent of wallet size). Dec 6 2026 (testnet goal 150->300): mirror of the paper fast desk's open book (box pushes state/mirror.json every 15 s; copy new positions at the same notional share of equity and absolute stop/target, close when the source closes), W5_strict_x2 leg first (wick>=3 ATR entries of the same H+F rule at 6% risk; the 2.5-3 ATR remainder stays at 3%), caps.max_drawdown_pct 45 (live hard kill <=105 unchanged), full production scanner ranking (order_exchange_only false; untradable coins are skipped at the order step). Dec 6 2026 pass 18: rules.roll = native desk6 W15/W60 minute wick fade at 1.5% risk (no mirror lag). Dec 7 2026 GO LIVE (REAL MONEY, Palm ordered it in chat): BINANCE_ENV=live on fapi.binance.com, capital cap 153.6 USDT (whole real futures wallet, 153.63 at switch), hard kill 107.52 (= 105/150 x cap), caps.max_drawdown_pct 45, strategy unchanged; code hard cap raised 150 -> 160.",
+  "_doc": "Desk C live runner config. Rules/legs/scanner/settings are copied from the paper 'fast' desk (High Risk + Frequent (wide)), sha256 of the source desk.json 4dc8fc2f...; changed: name, db_path (shadow ledger), initial_equity 150, fee_bps 5 (Binance taker), base_url fapi.binance.com, caps.max_drawdown_pct 30, live block, free_margin_pct 15 (margin budget inside the 150 cap, independent of wallet size). Dec 6 2026 (testnet goal 150->300): mirror of the paper fast desk's open book (box pushes state/mirror.json every 15 s; copy new positions at the same notional share of equity and absolute stop/target, close when the source closes), W5_strict_x2 leg first (wick>=3 ATR entries of the same H+F rule at 6% risk; the 2.5-3 ATR remainder stays at 3%), caps.max_drawdown_pct 45 (live hard kill <=105 unchanged), full production scanner ranking (order_exchange_only false; untradable coins are skipped at the order step). Dec 6 2026 pass 18: rules.roll = native desk6 W15/W60 minute wick fade at 1.5% risk (no mirror lag). Dec 7 2026 GO LIVE (REAL MONEY, Palm ordered it in chat): BINANCE_ENV=live on fapi.binance.com, capital cap 153.6 USDT (whole real futures wallet, 153.63 at switch), hard kill 107.52 (= 105/150 x cap), caps.max_drawdown_pct 45, strategy unchanged; code hard cap raised 150 -> 160. Dec 8 2026 pass 40 (REAL MONEY, BACKTEST not live): leg risk rebalance, roll W15/W60 risk 1.125->1.6875 (x1.5), H+F legs (W5_strict_x2 4.5->3.375, W5_wick_fade 2.25->1.6875, mirror fast size_mult 0.75->0.5625) x0.75; cc/desk10 unchanged.",
   "mirror": {
     "enabled": true,
     "file": "state/mirror.json",
@@ -186,7 +187,7 @@
       "_doc": "Pass 25 (2026-12-07, BACKTEST not live): when BTC's 7d return (last closed 1h bar at the source open vs 168 bars earlier, Binance prod candles) is < 0, mirrored paper-fast (H+F) LONG opens are sized x0.5. Shorts, desk10 cascade copies and native rule/roll legs unchanged. OOS Jul-Nov +272%/45% vs +264%/46%, P2x 180d 68% vs 61%, pkill 32% vs 39%."
     },
     "size_mult": {
-      "fast": 0.75,
+      "fast": 0.5625,
       "desk10": 0.75,
       "*": 0.75
     },
