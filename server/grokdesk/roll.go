@@ -41,14 +41,19 @@ type RollLeg struct {
 
 // RollConfig is rules.roll in the desk config.
 type RollConfig struct {
-	Enabled           bool      `json:"enabled"`
-	RiskPct           float64   `json:"risk_pct"`             // percent of equity lost at the stop (default 1.5)
-	TopN              int       `json:"top_n"`                // scanner ranks 1..TopN (default 20)
-	MaxLateSecs       int       `json:"max_late_secs"`        // no entries later than this after the 1m close (default 25)
-	MaxOpen           int       `json:"max_open"`             // cap on open roll positions (0 = only the desk-wide cap)
-	MaxBackfillPerMin int       `json:"max_backfill_per_min"` // default 4
-	MaxUsedWeight     int       `json:"max_used_weight"`      // default 1200
-	Legs              []RollLeg `json:"legs"`
+	Enabled           bool    `json:"enabled"`
+	RiskPct           float64 `json:"risk_pct"`             // percent of equity lost at the stop (default 1.5)
+	TopN              int     `json:"top_n"`                // scanner ranks 1..TopN (default 20)
+	MaxLateSecs       int     `json:"max_late_secs"`        // no entries later than this after the 1m close (default 25)
+	MaxOpen           int     `json:"max_open"`             // cap on open roll positions (0 = only the desk-wide cap)
+	MaxBackfillPerMin int     `json:"max_backfill_per_min"` // default 4
+	MaxUsedWeight     int     `json:"max_used_weight"`      // default 1200
+	// Adverse cut (pass 48): once a roll position is at least AdverseCutMins old, a closed 1m bar whose close is
+	// AdverseCutR x the stop distance (or more) against the entry closes it at market (reason rule_adverse_cut).
+	// 0 = off.
+	AdverseCutMins float64   `json:"adverse_cut_mins,omitempty"`
+	AdverseCutR    float64   `json:"adverse_cut_r,omitempty"`
+	Legs           []RollLeg `json:"legs"`
 }
 
 func (rc RollConfig) withDefaults() RollConfig {
@@ -426,6 +431,7 @@ func (d *Desk) rollStep(ctx context.Context, now time.Time) {
 		d.logf("roll: %s %s %s wick %.2f/%.2f ATR vol %.1fx rsi %.1f sl %.2f%% (%.1fs after close) -> %s", s.Symbol, s.Signal, s.Leg,
 			s.LowWick, s.UpWick, s.VolRatio, s.RSI, float64(s.SLPct), late, s.Outcome)
 	}
+	d.rollAdverseCut(ctx, rc, closeMS, now)
 	_, scannedAt, sigState := d.tfState("roll")
 	if len(sigs) > 0 || closeMS%(15*60000) == 0 {
 		*sigState = sigs
@@ -456,5 +462,63 @@ func (d *Desk) rollStep(ctx context.Context, now time.Time) {
 		d.logf("roll: minute %s scanned %d coins (%d with history, %d up to this minute), %d signals, %d calls, %d backfills, weight %d, %.1fs; errors %v",
 			time.UnixMilli(closeMS-60000).UTC().Format("15:04"), len(syms), len(R.hist), fresh, len(sigs), R.lastCalls, backfills,
 			binUsedWeight.Load(), time.Since(t0).Seconds(), errs)
+	}
+}
+
+// rollAdverseCut applies the adverse cut to open roll positions on the minute that closed at closeMS.
+// The close comes from the roll history when the coin is still scanned, else from one small kline call (weight 1).
+func (d *Desk) rollAdverseCut(ctx context.Context, rc RollConfig, closeMS int64, now time.Time) {
+	if rc.AdverseCutMins <= 0 || rc.AdverseCutR <= 0 {
+		return
+	}
+	var syms []string
+	for sym, pos := range d.B.Positions {
+		m := d.S.Meta[sym]
+		if m == nil || m.RuleInterval != "roll" || pos.Stop <= 0 || pos.Entry <= 0 {
+			continue
+		}
+		if float64(closeMS-pos.OpenTime)/60000 < rc.AdverseCutMins {
+			continue
+		}
+		syms = append(syms, sym)
+	}
+	sort.Strings(syms)
+	for _, sym := range syms {
+		pos := d.B.Positions[sym]
+		if pos == nil {
+			continue
+		}
+		px := 0.0
+		if h := d.roll.hist[sym]; len(h) > 0 && int64(h[len(h)-1].t)+60000 == closeMS {
+			px = h[len(h)-1].c
+		} else {
+			if sharedBanUntil().After(now) {
+				return
+			}
+			rows, err := d.rollFetch(ctx, sym, 3, 0)
+			d.roll.lastCalls++
+			if err != nil {
+				d.logf("roll: adverse cut %s: kline error %s", sym, trunc(err.Error(), 80))
+				if se, ok := err.(*StatusError); ok && (se.Code == 418 || se.Code == 429) {
+					return
+				}
+				continue
+			}
+			for _, r := range rows {
+				if int64(r.t)+60000 == closeMS {
+					px = r.c
+				}
+			}
+		}
+		if !(px > 0) {
+			continue
+		}
+		slFrac := math.Abs(pos.Stop-pos.Entry) / pos.Entry
+		against := -favPct(pos.Side, pos.Entry, px) / 100
+		if slFrac > 0 && against >= rc.AdverseCutR*slFrac {
+			d.logf("roll: ADVERSE CUT %s %s held %.0f min, 1m close %.6g is %.2f%% against (>= %.2f x stop %.2f%%) -> close at market",
+				sym, pos.Side, float64(closeMS-pos.OpenTime)/60000, px, against*100, rc.AdverseCutR, slFrac*100)
+			d.closePos(sym, px, now.UnixMilli(), "rule_adverse_cut")
+		}
 	}
 }

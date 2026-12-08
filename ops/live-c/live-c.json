@@ -129,6 +129,9 @@
       "max_late_secs": 25,
       "max_backfill_per_min": 4,
       "max_used_weight": 1200,
+      "_adverse_cut_doc": "Pass 48 (Dec 9): once a roll position is >= 60 min old, a 1m close >= 0.5 x the stop distance against the entry closes it at market (rule_adverse_cut). Backtest, NOT live: OOS Jul-Nov +266% vs +212% (0.35% RT), +231% vs +176% (0.45%); Dec 1-7 +36% vs +27%; P2x 180d 93% vs 84%, pkill 7% vs 15%.",
+      "adverse_cut_mins": 60,
+      "adverse_cut_r": 0.5,
       "legs": [
         {
           "name": "W15",
