@@ -135,8 +135,14 @@ func (d *Desk) scannerDue() bool {
 		return len(d.S.Scanner.Selected) == 0
 	}
 	age := time.Since(time.UnixMilli(d.S.Scanner.UpdatedMS))
+	if rr := d.C.Scanner.RerankMins; rr > 0 && age >= time.Duration(rr)*time.Minute-rerankSlack {
+		return true
+	}
 	return d.S.Scanner.UpdatedMS == 0 || age >= time.Duration(d.C.Scanner.RefreshMins)*time.Minute
 }
+
+// rerankSlack lets a cycle that fires a few seconds early (cycle_delay jitter) still count as a full RerankMins.
+const rerankSlack = 20 * time.Second
 
 // requestSymbols is scanner picks + open positions + decider watchlist + seeds when the scanner is off.
 func (d *Desk) requestSymbols(now time.Time) (syms []string, src map[string][]string) {

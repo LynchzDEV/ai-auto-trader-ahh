@@ -96,8 +96,12 @@ type Caps struct {
 
 // ScannerConfig mirrors Palm's smart_find: OI-aware ranking of volatile USDT perps.
 type ScannerConfig struct {
-	Enabled          bool     `json:"enabled"`
-	RefreshMins      int      `json:"refresh_mins"`
+	Enabled     bool `json:"enabled"`
+	RefreshMins int  `json:"refresh_mins"`
+	// RerankMins > 0 re-ranks the scanner at every cycle that is at least RerankMins old (one ticker call), so a coin that
+	// just crossed the 24h volume / range cut is judged within one cycle instead of waiting for the next 15m close
+	// (entry-gap fix, SOMI 2026-12-08). 0 keeps the old schedule (15m close + 5m, else RefreshMins).
+	RerankMins       int      `json:"rerank_mins,omitempty"`
 	TopN             int      `json:"top_n"`
 	OIPrefilter      int      `json:"oi_prefilter"`
 	MinQuoteVolUSD   float64  `json:"min_quote_volume_usd"`

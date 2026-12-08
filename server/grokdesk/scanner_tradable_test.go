@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func tradableScanDesk(t *testing.T) *Desk {
@@ -56,5 +57,22 @@ func TestScannerUnfilteredWhenSymbolListFails(t *testing.T) {
 	}
 	if got := d.S.Scanner.Selected; !reflect.DeepEqual(got, []string{"AUSDT", "BUSDT"}) {
 		t.Fatalf("selected %v, want [AUSDT BUSDT]", got)
+	}
+}
+
+func TestScannerDueRerankMins(t *testing.T) {
+	c := &Config{Scanner: ScannerConfig{Enabled: true, RefreshMins: 60}}
+	d := &Desk{C: c, S: &State{}}
+	d.S.Scanner.UpdatedMS = time.Now().Add(-4*time.Minute - 50*time.Second).UnixMilli()
+	if d.scannerDue() {
+		t.Fatal("rerank off: a 4m50s old ranking must not be due (refresh 60m)")
+	}
+	c.Scanner.RerankMins = 5
+	if !d.scannerDue() {
+		t.Fatal("rerank 5m: a 4m50s old ranking (cycle jitter) must be due")
+	}
+	d.S.Scanner.UpdatedMS = time.Now().Add(-2 * time.Minute).UnixMilli()
+	if d.scannerDue() {
+		t.Fatal("rerank 5m: a 2m old ranking must not be due")
 	}
 }
