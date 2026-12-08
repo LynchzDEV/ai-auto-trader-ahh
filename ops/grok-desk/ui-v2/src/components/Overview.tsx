@@ -5,6 +5,7 @@ import { CompareChart, RANGES, valueAt, type Range } from '@/components/charts'
 import { Sparkline } from '@/components/charts'
 import { BorderBeam } from '@/components/ui/border-beam'
 import { Badge, Card, Dot, Progress, Segmented, SectionTitle } from '@/components/ui/primitives'
+import { DeskName } from '@/components/DeskName'
 import { MODES, baseOf, colorOf, curveFor, curveOf, firstActivity, freshOf, isLive, isWaiting, liveDesks, liveModeOf, maxDD, nf, paperDesks, pctNow, pctOf, sgn, shortName, tone, useEquityMode, type Desk, type Snapshot } from '@/lib/data'
 import { ScanTicker } from '@/components/ScanTicker'
 import { onLink } from '@/lib/router'
@@ -87,7 +88,7 @@ export function RaceChart({ snap, compact }: { snap: Snapshot; compact?: boolean
             <button key={d.id} onClick={() => { const n = new Set(hidden); if (off) n.delete(d.id); else n.add(d.id); setHidden(n) }}
               className={cn('flex min-h-10 w-full items-center gap-2 rounded-lg px-2 text-[13px] transition-opacity active:bg-white/5', off && 'opacity-40')}>
               <span className="size-2 shrink-0 rounded-full" style={{ background: colorOf(d, i) }} />
-              <span className="min-w-0 flex-1 truncate text-left text-zinc-300">{shortName(d)}</span>
+              <DeskName d={d} className="min-w-0 flex-1 text-left text-zinc-300" />
               <span className={cn('num shrink-0 font-medium tabular-nums', cls)}>{label}</span>
             </button>
           )
@@ -107,7 +108,7 @@ export function DeskCard({ d, snap, now, leader, i, pulse, delay = 0 }: { d: Des
       {leader && <BorderBeam size={90} duration={7} colorFrom="#34d399" colorTo="#8b9dff" borderWidth={1.5} />}
       <div className="flex items-center gap-2">
         <span className="size-2.5 rounded-full" style={{ background: colorOf(d, i) }} />
-        <span className="truncate text-[15px] font-semibold">{shortName(d)}</span>
+        <DeskName d={d} className="text-[15px] font-semibold" />
         {leader && <Badge className="bg-emerald-400/10 text-emerald-300">Leading</Badge>}
         {f.flag && <Badge tone="bad">{f.flag}</Badge>}
         <span className="ml-auto"><Dot live={f.live} /></span>
@@ -137,7 +138,7 @@ export function DeskRow({ d, snap, now, rank, i, active, pulse, delay = 0 }: { d
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="size-2 rounded-full" style={{ background: colorOf(d, i) }} />
-          <span className="truncate text-[15px] font-medium">{shortName(d)}</span>
+          <DeskName d={d} className="text-[15px] font-medium" />
           <Dot live={f.live} className="ml-0.5" />
           {f.flag && <Badge tone="bad">{f.flag}</Badge>}
         </div>
@@ -216,7 +217,7 @@ function LiveRow({ d, snap, now, i, active, pulse, delay = 0 }: { d: Desk; snap:
       <Dot live={f.live} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="truncate font-medium text-zinc-200">{d.label || shortName(d)}</span>
+          <DeskName d={d} className="font-medium text-zinc-200" />
           {mode && <Badge tone={mode === 'LIVE' ? 'bad' : mode === 'TESTNET' ? 'warn' : 'neutral'}>{mode}</Badge>}
           {f.flag && <Badge tone="bad">{f.flag}</Badge>}
           {d.error && <Badge tone="bad">no data</Badge>}

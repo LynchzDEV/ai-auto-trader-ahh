@@ -19,8 +19,54 @@ export type Snapshot = { pushed_at?: string; desks: Desk[] }
 export const isn = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
 const PALETTE = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#22d3ee', '#fb923c', '#a3e635']
 export const colorOf = (d: Desk, i = 0) => d.color || PALETTE[i % PALETTE.length]
-export const shortName = (d: Desk) => String(d.label || d.id).replace(/\s*\(.*\)\s*$/, '').replace(/^Desk (\d+):.*$/, 'Desk $1')
-export const longName = (d: Desk) => String(d.label || d.id).replace(/\s*\(.*\)\s*$/, '')
+/** Full desk label as sent by the pusher (e.g. "High Risk + Frequent (wide)"), so look-alike desks stay distinguishable. */
+export const deskName = (d: Desk) => String(d.label || d.id).trim()
+export const shortName = deskName
+export const longName = deskName
+
+/** Plain-words close reason for a closed trade (display only; the stored reason code is unchanged). */
+export function closeReasonText(t: Trade): string {
+  const r = String(t.reason || '').trim()
+  const code = r.toLowerCase()
+  if (!code) return ''
+  if (code === 'exchange_exit') return exchangeExitText(t)
+  const map: Record<string, string> = {
+    take_profit: 'target hit', tp: 'target hit',
+    stop_loss: 'stop hit', sl: 'stop hit', stop_gap: 'stop hit (price gapped)',
+    trailing_stop: 'trailing stop hit', trail_stop: 'trailing stop hit',
+    max_hold: 'time limit', rule_max_hold: 'time limit', time_exit: 'time limit', hold_limit: 'time limit',
+    redeploy_close: 'closed on redeploy',
+    non_binance_markout: 'closed, coin not on Binance',
+    kill_file: 'desk stopped', kill: 'desk stopped', kill_switch: 'desk stopped',
+    daily_halt: 'daily loss limit', liquidation: 'liquidated', liquidated: 'liquidated',
+    manual: 'closed by hand', manual_close: 'closed by hand',
+  }
+  return map[code] || r.replace(/_/g, ' ')
+}
+
+type TradeLevels = Trade & { stop?: number | null; take?: number | null; sl?: number | null; tp?: number | null; stop_price?: number | null; take_price?: number | null }
+
+/** Binance filled the resting stop/target itself: say which one, if the trade carries those levels; else a neutral phrase. */
+function exchangeExitText(t: Trade): string {
+  const x = t as TradeLevels
+  const stop = [x.stop, x.sl, x.stop_price].find(pos)
+  const take = [x.take, x.tp, x.take_price].find(pos)
+  if (!pos(t.exit) || !pos(stop) || !pos(take)) return 'closed on exchange'
+  return Math.abs(t.exit - stop) <= Math.abs(t.exit - take) ? 'stop hit' : 'target hit'
+}
+
+const pos = (v: unknown): v is number => isn(v) && v > 0
+
+/** Plain-words scan result for the ticker. */
+export function scanResultText(result?: string): string {
+  const r = String(result || '').trim()
+  const low = r.toLowerCase()
+  if (!low || low === 'no signal') return 'checked, no setup yet'
+  if (low === 'signal') return 'setup found'
+  if (low.startsWith('skipped')) return /context canceled|timeout|deadline/i.test(r) ? 'skipped, price data timed out' : 'skipped'
+  if (low.startsWith('rejected')) return 'setup rejected'
+  return r
+}
 /** Real-money / testnet runner. Kept out of the paper standings and the pooled paper total. */
 export const isLive = (d: Desk) => d.kind === 'live' || d.id === 'live-c' || /^REAL:/.test(d.label || '')
 export const paperDesks = (desks: Desk[]) => desks.filter((d) => !isLive(d))

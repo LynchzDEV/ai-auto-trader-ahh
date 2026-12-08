@@ -3,8 +3,9 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { EquityChart, RANGES, valueAt, type Range } from '@/components/charts'
 import { NumberTicker } from '@/components/ui/number-ticker'
 import { Badge, Card, Dot, Progress, Segmented, SectionTitle } from '@/components/ui/primitives'
-import { MODES, ago, baseOf, colorOf, curveFor, dur, equityNow, freshOf, isLive, isn, liveModeOf, longName, maxDD, nf, pctNow, pctOf, px, sgn, startOf, tone, useEquityMode, when, type Desk, type Position, type Snapshot, type Trade } from '@/lib/data'
+import { MODES, ago, baseOf, colorOf, curveFor, dur, equityNow, freshOf, isLive, isn, liveModeOf, longName, deskName, closeReasonText, maxDD, nf, pctNow, pctOf, px, sgn, startOf, tone, useEquityMode, when, type Desk, type Position, type Snapshot, type Trade } from '@/lib/data'
 import { ScanFresh, ScanTicker } from '@/components/ScanTicker'
+import { DeskName } from '@/components/DeskName'
 import { onLink } from '@/lib/router'
 import { cn } from '@/lib/utils'
 
@@ -57,7 +58,7 @@ function TradeRow({ t }: { t: Trade }) {
       <span className={cn('h-8 w-1 shrink-0 rounded-full', t.net_pnl >= 0 ? 'bg-up' : 'bg-down')} />
       <div className="min-w-0 flex-1">
         <div className="truncate text-[14px] font-medium">{t.symbol} <span className="text-[12px] text-zinc-500">{t.side}</span></div>
-        <div className="truncate text-[12px] text-zinc-500">{String(t.reason || '').replace(/_/g, ' ')} · {dur(held)} · {when(t.close_time)}</div>
+        <div className="truncate text-[12px] text-zinc-500">{closeReasonText(t)} · {dur(held)} · {when(t.close_time)}</div>
       </div>
       <div className={cn('num text-[14px] font-semibold', tone(t.net_pnl))}>{sgn(t.net_pnl, 2)}</div>
     </div>
@@ -73,7 +74,7 @@ export function DeskSwitcher({ snap, id }: { snap: Snapshot; id: string }) {
           <a key={d.id} href={'/grokdesk/' + encodeURIComponent(d.id)} onClick={onLink} aria-current={on ? 'page' : undefined}
             className={cn('relative flex min-h-10 shrink-0 items-center gap-2 rounded-full px-3.5 text-[13px] ring-1 transition-colors', on ? 'bg-white/10 text-zinc-50 ring-white/15' : 'text-zinc-400 ring-white/[0.06]')}>
             <span className="size-2 rounded-full" style={{ background: colorOf(d, i) }} />
-            {String(d.label || d.id).replace(/\s*\(.*\)\s*$/, '').replace(/^Desk (\d+):.*$/, 'D$1').replace(/ desk$/i, '')}
+            {deskName(d)}
             <span className={cn('num text-[12px]', tone(p))}>{sgn(p, 1, '%')}</span>
           </a>
         )
@@ -104,10 +105,10 @@ export function DeskDetail({ snap, id, now }: { snap: Snapshot; id: string; now:
     <motion.div key={d.id} className="@container" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
       <div className="flex items-center gap-2 px-1 pt-2">
         <span className="size-2.5 rounded-full" style={{ background: colorOf(d, i) }} />
-        <h1 className="truncate text-[17px] font-semibold">{longName(d)}</h1>
+        <h1 className="flex min-w-0 text-[17px] font-semibold"><DeskName d={d} /></h1>
         {isLive(d) && liveModeOf(d) && <Badge tone={liveModeOf(d) === 'LIVE' ? 'bad' : liveModeOf(d) === 'TESTNET' ? 'warn' : 'neutral'}>{liveModeOf(d)}</Badge>}
         {f.flag && <Badge tone="bad">{f.flag}</Badge>}
-        <span className="ml-auto flex min-w-0 flex-col items-end gap-0.5 text-[12px] text-zinc-500 sm:flex-row sm:items-center sm:gap-2">
+        <span className="ml-auto flex shrink-0 flex-col items-end gap-0.5 whitespace-nowrap text-[12px] text-zinc-500 sm:flex-row sm:items-center sm:gap-2">
           <span className="inline-flex items-center gap-1.5"><Dot live={f.live} />{f.live ? ago(f.ageMs) : f.text}</span>
           <ScanFresh d={d} now={now} />
         </span>

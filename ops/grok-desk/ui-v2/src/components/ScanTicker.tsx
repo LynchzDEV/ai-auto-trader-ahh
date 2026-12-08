@@ -1,4 +1,4 @@
-import { lastScansOf, scanFreshOf, scanTime, type Desk } from '@/lib/data'
+import { lastScansOf, scanFreshOf, scanResultText, scanTime, type Desk } from '@/lib/data'
 import { cn } from '@/lib/utils'
 
 function resultClass(result?: string) {
@@ -14,7 +14,7 @@ function Chip({ symbol, at, result, leg }: { symbol: string; at?: string; result
     <span className="inline-flex shrink-0 items-baseline gap-1.5 pr-5 text-[11px] leading-none sm:text-[12px]">
       <span className="font-medium tracking-wide text-zinc-200">{symbol.replace(/USDT$/, '')}</span>
       {time && <span className="num text-zinc-500">{time}</span>}
-      <span className={cn('truncate', resultClass(result))}>{result || 'no signal'}</span>
+      <span className={cn('truncate', resultClass(result))}>{scanResultText(result)}</span>
       {leg && <span className="hidden text-zinc-600 sm:inline">{leg}</span>}
     </span>
   )
