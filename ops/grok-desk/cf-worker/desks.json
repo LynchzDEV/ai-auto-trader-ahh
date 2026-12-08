@@ -18,6 +18,14 @@
       "color": "#34d399"
     },
     {
+      "id": "hf20x",
+      "label": "High Risk (3%) 10-20x",
+      "config": "hf20x/desk.json",
+      "port": 8101,
+      "versions": "hf20x/versions",
+      "color": "#2dd4bf"
+    },
+    {
       "id": "fast",
       "label": "High Risk + Frequent (wide)",
       "config": "fast/desk.json",

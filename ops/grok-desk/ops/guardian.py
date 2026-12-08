@@ -16,6 +16,7 @@ DESKS = [
  dict(id="hf",   dir=OPS+"/hf",     port=8089, kind="go",    sup="grok-desk/hf/keep_alive.sh supervise",   proc="bin/grokdesk-hf run --config "+OPS+"/hf/desk.json",     cyc=300, stuck=900,  start=[OPS+"/hf/keep_alive.sh","start"], db="state/paper-hf.db"),
  dict(id="fast", dir=OPS+"/fast",   port=8090, kind="go",    sup="grok-desk/fast/keep_alive.sh supervise", proc="bin/grokdesk-fast run --config "+OPS+"/fast/desk.json", cyc=300, stuck=900,  start=[OPS+"/fast/keep_alive.sh","start"], db="state/paper-fast.db"),
  dict(id="w5",   dir=OPS+"/w5",     port=8098, kind="go",    sup="grok-desk/w5/keep_alive.sh supervise",   proc="bin/grokdesk-w5 run --config "+OPS+"/w5/desk.json",     cyc=300, stuck=900,  start=[OPS+"/w5/keep_alive.sh","start"], db="state/paper-w5.db"),
+ dict(id="hf20x", dir=OPS+"/hf20x", port=8101, kind="go",    sup="grok-desk/hf20x/keep_alive.sh supervise", proc="bin/grokdesk-hf20x run --config "+OPS+"/hf20x/desk.json", cyc=300, stuck=900,  start=[OPS+"/hf20x/keep_alive.sh","start"], db="state/paper-hf20x.db"),
 ]
 def pdesks():
     for p in sorted(glob.glob(OPS+"/desk[0-9]*/desk.json")):
