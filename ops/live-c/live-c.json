@@ -20,6 +20,7 @@
   "scanner": {
     "enabled": true,
     "refresh_mins": 60,
+    "rerank_mins": 5,
     "top_n": 20,
     "oi_prefilter": 30,
     "min_quote_volume_usd": 10000000,

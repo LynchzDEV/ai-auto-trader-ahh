@@ -84,12 +84,13 @@ func TestMirrorSizeMultConfigJSON(t *testing.T) {
 
 func jsonUnmarshalStrict(b []byte, v any) error { return json.Unmarshal(b, v) }
 
+// pass 40: fast mirror 0.75 -> 0.5625 (desk10 stays 0.75)
 func TestLiveCConfigPass29Scale(t *testing.T) {
 	c, err := LoadConfig("../../ops/live-c/live-c.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Mirror.mirrorSizeMult("fast") != 0.75 || c.Mirror.mirrorSizeMult("desk10") != 0.75 || c.Rules.RiskPct != 2.25 {
+	if c.Mirror.mirrorSizeMult("fast") != 0.5625 || c.Mirror.mirrorSizeMult("desk10") != 0.75 || c.Rules.RiskPct != 2.25 {
 		t.Fatalf("live-c pass 29 scale: size_mult %v rules risk %v", c.Mirror.SizeMult, c.Rules.RiskPct)
 	}
 }
