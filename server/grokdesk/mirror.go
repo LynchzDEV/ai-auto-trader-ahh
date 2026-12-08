@@ -171,6 +171,9 @@ func (d *Desk) mirrorSync(ctx context.Context, now time.Time) {
 		if px <= 0 {
 			px = d.B.Positions[sym].Entry
 		}
+		if d.mirrorDeferTP(sym, d.prem[sym].Mark, now) {
+			continue // our TP limit sits at the target and the price is there: give it up to 120 s to fill
+		}
 		d.logf("mirror: source closed %s, closing ours", sym)
 		d.closePos(sym, px, now.UnixMilli(), "mirror_close")
 		changed = true

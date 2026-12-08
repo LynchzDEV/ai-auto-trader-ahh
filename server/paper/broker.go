@@ -73,6 +73,9 @@ type Broker struct {
 	Marks        map[string]float64
 	UpdatedAt    time.Time
 	Liquidations int
+	// TakeThrough (fraction, e.g. 0.0002 = 2 bps) makes the take-profit need a trade-through: the price must go
+	// this far past the target. Set by a live desk whose exchange target is a resting limit; not persisted.
+	TakeThrough float64 `json:"-"`
 }
 
 // NewBroker creates a flat account. feeBps and slippageBps are basis points.
@@ -321,7 +324,7 @@ func (b *Broker) Intrabar(symbol string, open, high, low float64, ts int64) (*Tr
 	if pos == nil {
 		return nil, nil
 	}
-	px, reason, hit := stopExit(pos, open, high, low)
+	px, reason, hit := stopExitThrough(pos, open, high, low, b.TakeThrough)
 	if !hit {
 		return nil, nil
 	}
@@ -410,6 +413,22 @@ func liquidationPrice(entry float64, lev int, side string) float64 {
 }
 
 func stopExit(pos *Position, open, high, low float64) (float64, string, bool) {
+	return stopExitThrough(pos, open, high, low, 0)
+}
+
+// TakeHit reports whether px reached the target, needing a trade-through of thr (fraction) past it.
+func TakeHit(side string, take, px, thr float64) bool {
+	if take <= 0 {
+		return false
+	}
+	if side == "long" {
+		return px >= take*(1+thr)
+	}
+	return px <= take*(1-thr)
+}
+
+// stopExitThrough is stopExit with a take-profit trade-through threshold (0 = touch).
+func stopExitThrough(pos *Position, open, high, low, thr float64) (float64, string, bool) {
 	if pos.Side == "long" {
 		if pos.Liq > 0 && open <= pos.Liq {
 			return open, "liquidation", true
@@ -423,7 +442,7 @@ func stopExit(pos *Position, open, high, low float64) (float64, string, bool) {
 		if pos.Stop > 0 && low <= pos.Stop {
 			return pos.Stop, "stop_loss", true
 		}
-		if pos.Take > 0 && high >= pos.Take {
+		if TakeHit("long", pos.Take, high, thr) {
 			return pos.Take, "take_profit", true
 		}
 		return 0, "", false
@@ -440,7 +459,7 @@ func stopExit(pos *Position, open, high, low float64) (float64, string, bool) {
 	if pos.Stop > 0 && high >= pos.Stop {
 		return pos.Stop, "stop_loss", true
 	}
-	if pos.Take > 0 && low <= pos.Take {
+	if TakeHit("short", pos.Take, low, thr) {
 		return pos.Take, "take_profit", true
 	}
 	return 0, "", false

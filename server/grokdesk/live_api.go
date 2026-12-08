@@ -148,6 +148,11 @@ type LiveAPI interface {
 	// Order is a follow-up query of one regular order (avgPrice is often 0 on the MARKET RESULT body).
 	Order(ctx context.Context, sym string, id int64) (ExFill, error)
 	StopOrder(ctx context.Context, sym, closeSide, kind string, trigger float64, clientID string) (int64, error)
+	// LimitClose rests a reduce-only post-only (GTX) LIMIT close at price (live.tp_mode "limit"). Error -5022 means
+	// the order would have matched at once (price already through the target).
+	LimitClose(ctx context.Context, sym, closeSide string, qty, price float64, clientID string) (int64, error)
+	// CancelOrder cancels one regular order; an order that is already gone counts as cancelled.
+	CancelOrder(ctx context.Context, sym string, id int64) error
 	OpenAlgos(ctx context.Context, sym string) ([]int64, error)
 	OpenOrders(ctx context.Context, sym string) ([]int64, error)
 	CancelAlgos(ctx context.Context, sym string) error
@@ -635,6 +640,55 @@ func (c *LiveClient) StopOrder(ctx context.Context, sym, closeSide, kind string,
 		return 0, errors.New("algo order: unreadable answer")
 	}
 	return v.ID, nil
+}
+
+// tpLimitPrice puts a take-profit limit on the tick grid without moving it inside the target:
+// a SELL close (long) rounds up, a BUY close (short) rounds down.
+func tpLimitPrice(closeSide string, price, tick float64) float64 {
+	if tick <= 0 {
+		return price
+	}
+	if closeSide == "SELL" {
+		return math.Ceil(price/tick-1e-9) * tick
+	}
+	return math.Floor(price/tick+1e-9) * tick
+}
+
+// LimitClose places a reduce-only post-only (GTX) LIMIT close: the maker take-profit of live.tp_mode "limit".
+func (c *LiveClient) LimitClose(ctx context.Context, sym, closeSide string, qty, price float64, clientID string) (int64, error) {
+	rules, err := c.Rules(ctx, sym)
+	if err != nil {
+		return 0, err
+	}
+	q := url.Values{"symbol": {sym}, "side": {closeSide}, "type": {"LIMIT"}, "timeInForce": {"GTX"}, "reduceOnly": {"true"},
+		"quantity": {FormatDecimals(qty, rules.Step)}, "price": {FormatDecimals(tpLimitPrice(closeSide, price, rules.Tick), rules.Tick)}}
+	if clientID != "" {
+		q.Set("newClientOrderId", clientID)
+	}
+	b, err := c.do(ctx, http.MethodPost, "/fapi/v1/order", q, true, true, true)
+	if err != nil {
+		return 0, err
+	}
+	o, err := parseOrderFill(b)
+	if err != nil {
+		return 0, err
+	}
+	if o.OrderID == 0 {
+		return 0, errors.New("limit close: no orderId in the answer")
+	}
+	if o.Status == "EXPIRED" || o.Status == "REJECTED" || o.Status == "CANCELED" {
+		// GTX that would take liquidity can come back as EXPIRED instead of -5022
+		return 0, &APIError{HTTP: 200, Code: -5022, Msg: "post-only limit " + o.Status}
+	}
+	return o.OrderID, nil
+}
+
+// CancelOrder cancels one regular order (the TP limit). Unknown order (-2011) counts as done.
+func (c *LiveClient) CancelOrder(ctx context.Context, sym string, id int64) error {
+	if err := c.cancelOneOrder(ctx, sym, id); err != nil && !alreadyGone(err) {
+		return err
+	}
+	return nil
 }
 
 func parseOrderFill(b []byte) (ExFill, error) {

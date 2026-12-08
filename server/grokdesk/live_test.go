@@ -246,6 +246,7 @@ type fakeEx struct {
 	maxLev     int     // exchange bracket cap; 0 means unknown (config cap applies)
 	rulesErr   error
 	missing    map[string]bool
+	limitErr   error // LimitClose answer (e.g. -5022 post-only would match)
 }
 
 func (f *fakeEx) Rules(ctx context.Context, sym string) (SymRules, error) {
@@ -358,6 +359,31 @@ func (f *fakeEx) CancelAlgos(ctx context.Context, sym string) error {
 	}
 	delete(f.openAlgos, sym)
 	delete(f.openOrders, sym)
+	return nil
+}
+func (f *fakeEx) LimitClose(ctx context.Context, sym, side string, qty, price float64, id string) (int64, error) {
+	if f.limitErr != nil {
+		return 0, f.limitErr
+	}
+	f.nextID++
+	f.orders = append(f.orders, fmt.Sprintf("LIMIT GTX reduceOnly %s %s %g @%g", sym, side, qty, price))
+	f.fills[f.nextID] = ExFill{OrderID: f.nextID, Status: "NEW"}
+	f.openOrders[sym] = append(f.openOrders[sym], f.nextID)
+	return f.nextID, nil
+}
+func (f *fakeEx) CancelOrder(ctx context.Context, sym string, id int64) error {
+	f.orders = append(f.orders, fmt.Sprintf("cancel_order %s %d", sym, id))
+	var keep []int64
+	for _, o := range f.openOrders[sym] {
+		if o != id {
+			keep = append(keep, o)
+		}
+	}
+	f.openOrders[sym] = keep
+	if fl, ok := f.fills[id]; ok && (fl.Status == "NEW" || fl.Status == "PARTIALLY_FILLED") {
+		fl.Status = "CANCELED"
+		f.fills[id] = fl
+	}
 	return nil
 }
 func (f *fakeEx) Trades(ctx context.Context, sym string, since int64) ([]ExTrade, error) {

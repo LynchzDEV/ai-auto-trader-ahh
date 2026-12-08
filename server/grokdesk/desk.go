@@ -403,8 +403,12 @@ func (d *Desk) managePosition(sym string, closed []feed.Candle, now time.Time) {
 	case pos.Stop > 0 && ((pos.Side == "long" && px <= pos.Stop) || (pos.Side == "short" && px >= pos.Stop)):
 		d.closePos(sym, px, nowMS, stopReason(m))
 		return
-	case pos.Take > 0 && ((pos.Side == "long" && px >= pos.Take) || (pos.Side == "short" && px <= pos.Take)):
-		d.closePos(sym, px, nowMS, "take_profit")
+	case paper.TakeHit(pos.Side, pos.Take, px, d.B.TakeThrough):
+		tpx := px
+		if d.B.TakeThrough > 0 {
+			tpx = pos.Take // limit target on the exchange: the fill is the target, not the mark
+		}
+		d.closePos(sym, tpx, nowMS, "take_profit")
 		return
 	case pos.Liq > 0 && ((pos.Side == "long" && px <= pos.Liq) || (pos.Side == "short" && px >= pos.Liq)):
 		d.closePos(sym, px, nowMS, "liquidation")

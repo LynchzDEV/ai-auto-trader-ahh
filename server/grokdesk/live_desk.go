@@ -43,7 +43,23 @@ type LiveConfig struct {
 	TickSecs       int     `json:"tick_secs"`
 	NotionalBuffer float64 `json:"min_notional_buffer"` // sized notional must be >= minNotional * buffer
 	FreeMarginPct  float64 `json:"free_margin_pct"`     // unused share of the capital cap; cannot go below 15
+	// TPMode is how the target is placed on the exchange: "market" (default) is a TAKE_PROFIT_MARKET algo order,
+	// "limit" a resting reduce-only post-only LIMIT at the target (maker fee, no slip). Rollback: "market" + restart.
+	TPMode string `json:"tp_mode"`
 }
+
+const (
+	TPModeMarket = "market"
+	TPModeLimit  = "limit"
+	// liveTPThrough is how far past the target the paper take needs the price in limit mode (2 bps), so the
+	// exchange limit normally fills before the paper engine closes and sends a market order.
+	liveTPThrough = 0.0002
+	// liveTPLimitWait is how long a working TP limit gets after the paper closed at the target (or a mirror close
+	// is deferred) before the rest is closed with a reduce-only market order.
+	liveTPLimitWait = 120 * time.Second
+	// liveMirrorDeferBand: a mirror close is deferred while the mark is within this share of the target or past it.
+	liveMirrorDeferBand = 0.003
+)
 
 func (l *LiveConfig) normalize() {
 	if l.CapitalCapUSDT <= 0 || l.CapitalCapUSDT > LiveHardCapitalCapUSDT {
@@ -66,6 +82,9 @@ func (l *LiveConfig) normalize() {
 	}
 	if l.FreeMarginPct < liveHardFreeMarginPct {
 		l.FreeMarginPct = liveHardFreeMarginPct
+	}
+	if l.TPMode != TPModeLimit {
+		l.TPMode = TPModeMarket // "" and anything unknown keep the old TAKE_PROFIT_MARKET behaviour
 	}
 }
 
@@ -96,16 +115,18 @@ func ValidateLive(c *Config) error {
 
 // LivePos is one position this runner opened (persisted so a restart can still flatten it).
 type LivePos struct {
-	Side     string  `json:"side"` // long | short
-	Qty      float64 `json:"qty"`
-	Entry    float64 `json:"entry"`
-	Lev      int     `json:"lev"`
-	Stop     float64 `json:"stop"`
-	Take     float64 `json:"take"`
-	OpenedMS int64   `json:"opened_ms"`
-	EntryID  int64   `json:"entry_order_id"`
-	SLAlgo   int64   `json:"sl_algo_id"`
-	TPAlgo   int64   `json:"tp_algo_id"`
+	Side      string  `json:"side"` // long | short
+	Qty       float64 `json:"qty"`
+	Entry     float64 `json:"entry"`
+	Lev       int     `json:"lev"`
+	Stop      float64 `json:"stop"`
+	Take      float64 `json:"take"`
+	OpenedMS  int64   `json:"opened_ms"`
+	EntryID   int64   `json:"entry_order_id"`
+	SLAlgo    int64   `json:"sl_algo_id"`
+	TPAlgo    int64   `json:"tp_algo_id"`
+	TPOrder   int64   `json:"tp_order_id,omitempty"`   // resting reduce-only TP limit (tp_mode limit)
+	TPPending int64   `json:"tp_pending_ms,omitempty"` // paper closed at take while the TP limit was still working (ms)
 }
 
 type liveState struct {
@@ -145,18 +166,21 @@ type Live struct {
 	Gate   LiveGate
 	Sent   func() int64 // number of mutating requests sent so far (client counter)
 
-	st        liveState
-	dir       string
-	ops       string
-	lg        *log.Logger
-	lastTick  time.Time
-	runnerEq  float64
-	lastErr   string
-	stopped   string
-	would     int
-	foreignOK map[string]bool
-	FeeRate   float64 // taker fee as a fraction, for the margin-budget fee reserve
+	st          liveState
+	dir         string
+	ops         string
+	lg          *log.Logger
+	lastTick    time.Time
+	runnerEq    float64
+	lastErr     string
+	stopped     string
+	would       int
+	foreignOK   map[string]bool
+	FeeRate     float64              // taker fee as a fraction, for the margin-budget fee reserve
+	mirrorDefer map[string]time.Time // first time a mirror close was deferred for a working TP limit
 }
+
+func (l *Live) tpLimit() bool { return l != nil && l.Cfg.TPMode == TPModeLimit }
 
 // EnableLive attaches a live executor to d. dryRun true means no mutating request is ever made.
 func (d *Desk) EnableLive(api LiveAPI, cfg LiveConfig, gate LiveGate, dryRun bool) error {
@@ -182,6 +206,9 @@ func (d *Desk) EnableLive(api LiveAPI, cfg LiveConfig, gate LiveGate, dryRun boo
 		return fmt.Errorf("live: %s exists (a previous run stopped itself); read it, fix the cause, delete it to continue", l.stoppedPath())
 	}
 	d.Live = l
+	if l.tpLimit() {
+		d.B.TakeThrough = liveTPThrough
+	}
 	return nil
 }
 
@@ -348,6 +375,9 @@ func (l *Live) Plan(ctx context.Context, d *Desk, sym, side string, paperNotiona
 	}
 	if u := sharedBanUntil(); u.After(time.Now()) {
 		return nil, fmt.Errorf("binance ban/back-off until %s", u.Format(time.RFC3339))
+	}
+	if lp := l.st.Ours[sym]; lp != nil && lp.TPPending > 0 {
+		return nil, fmt.Errorf("%s still has a live position waiting on its tp limit", sym)
 	}
 	eq, err := l.equity(ctx, d)
 	if err != nil {
@@ -523,7 +553,16 @@ func (l *Live) Execute(ctx context.Context, p *LivePlan) error {
 		return fmt.Errorf("stop order: %w", err)
 	}
 	lp.SLAlgo = slID
-	if p.Take > 0 {
+	if p.Take > 0 && l.tpLimit() {
+		if tpID, err := l.API.LimitClose(ctx, p.Symbol, closeSideOf(p.Side), fill.Qty, p.Take, id+"t"); err != nil {
+			l.logf("WARN tp limit rejected for %s (%v), using TP market", p.Symbol, err)
+			l.event(l.ordersLog(), map[string]any{"event": "tp_limit_rejected", "symbol": p.Symbol, "take": p.Take, "error": err.Error()})
+		} else {
+			lp.TPOrder = tpID
+			l.event(l.ordersLog(), map[string]any{"event": "tp_limit", "symbol": p.Symbol, "take": p.Take, "qty": fill.Qty, "order_id": tpID})
+		}
+	}
+	if p.Take > 0 && lp.TPOrder == 0 {
 		if tpID, err := l.API.StopOrder(ctx, p.Symbol, closeSideOf(p.Side), "TAKE_PROFIT_MARKET", p.Take, id+"t"); err != nil {
 			l.logf("WARN take-profit order for %s failed (%v); the desk closes at target from its own check", p.Symbol, err)
 		} else {
@@ -547,6 +586,21 @@ func (l *Live) exit(ctx context.Context, sym, reason string) {
 	lp := l.st.Ours[sym]
 	if lp == nil {
 		return
+	}
+	if lp.TPOrder != 0 {
+		filled := false
+		if reason == "take_profit" {
+			var working bool
+			if working, filled = l.tpLimitWorking(ctx, sym, lp); working {
+				return // the resting limit closes it; liveReconcile books it or times it out
+			}
+		}
+		// any other exit (stop, hold, kill, halt, mirror, timeout): pull the TP limit first, then market the rest
+		if !filled {
+			if err := l.API.CancelOrder(ctx, sym, lp.TPOrder); err != nil {
+				l.logf("WARN cancel tp limit %d for %s: %v", lp.TPOrder, sym, err)
+			}
+		}
 	}
 	pos, err := l.API.Positions(ctx)
 	if err != nil {
@@ -580,6 +634,80 @@ func (l *Live) exit(ctx context.Context, sym, reason string) {
 	l.recordClose(ctx, sym, lp, reason)
 	delete(l.st.Ours, sym)
 	l.save()
+}
+
+// tpLimitWorking is the take_profit exit with a TP limit on the book. It reports true when the limit is still
+// NEW / PARTIALLY_FILLED: the position is left to it (TPPending is set; liveReconcile cancels and markets the rest
+// after liveTPLimitWait). FILLED, gone or unreadable returns false and the normal exit runs (a filled limit leaves
+// no position, so no market order is sent).
+func (l *Live) tpLimitWorking(ctx context.Context, sym string, lp *LivePos) (working, filled bool) {
+	o, err := l.API.Order(ctx, sym, lp.TPOrder)
+	if err != nil {
+		l.logf("WARN tp limit %d for %s unreadable (%v): closing at market", lp.TPOrder, sym, err)
+		return false, false
+	}
+	switch o.Status {
+	case "NEW", "PARTIALLY_FILLED":
+		if lp.TPPending == 0 {
+			lp.TPPending = time.Now().UnixMilli()
+			l.save()
+			l.logf("%s paper took profit; tp limit %d is %s (filled %g of %g): waiting up to %s", sym, lp.TPOrder, o.Status, o.Qty, lp.Qty, liveTPLimitWait)
+			l.event(l.ordersLog(), map[string]any{"event": "tp_limit_wait", "symbol": sym, "order_id": lp.TPOrder, "status": o.Status, "filled": o.Qty})
+		}
+		return true, false
+	case "FILLED":
+		l.logf("%s tp limit %d filled at %g", sym, lp.TPOrder, o.AvgPrice)
+		return false, true
+	}
+	return false, false
+}
+
+// tpLimitPending handles a position whose paper side already closed at take while the TP limit works.
+// It returns true while still waiting; after liveTPLimitWait it cancels the limit and markets the rest.
+func (l *Live) tpLimitPending(ctx context.Context, sym string, lp *LivePos, ep ExPos, now time.Time) bool {
+	if q := math.Abs(ep.Amt); q > 0 && q < lp.Qty {
+		l.logf("%s tp limit partly filled: %g of %g left", sym, q, lp.Qty)
+		lp.Qty = q
+		l.save()
+	}
+	if now.Sub(time.UnixMilli(lp.TPPending)) < liveTPLimitWait {
+		return true
+	}
+	l.logf("WARN %s tp limit %d not filled after %s: cancelling it and closing the rest at market", sym, lp.TPOrder, liveTPLimitWait)
+	l.exit(ctx, sym, "tp_limit_timeout")
+	return false
+}
+
+// mirrorDeferTP reports whether a mirror_close of sym should wait: our live position has a working TP limit
+// and the mark is within liveMirrorDeferBand of the target or past it. The wait is capped at liveTPLimitWait
+// from the first deferral; then (or once the price moves away) the mirror close goes ahead as before.
+func (d *Desk) mirrorDeferTP(sym string, mark float64, now time.Time) bool {
+	l := d.Live
+	if l == nil {
+		return false
+	}
+	lp := l.st.Ours[sym]
+	near := lp != nil && lp.TPOrder != 0 && lp.Take > 0 && mark > 0 &&
+		((lp.Side == "long" && mark >= lp.Take*(1-liveMirrorDeferBand)) || (lp.Side == "short" && mark <= lp.Take*(1+liveMirrorDeferBand)))
+	if !near {
+		delete(l.mirrorDefer, sym)
+		return false
+	}
+	if l.mirrorDefer == nil {
+		l.mirrorDefer = map[string]time.Time{}
+	}
+	t0, ok := l.mirrorDefer[sym]
+	if !ok {
+		l.mirrorDefer[sym] = now
+		l.logf("mirror close of %s deferred: mark %g is at the tp limit %g", sym, mark, lp.Take)
+		return true
+	}
+	if now.Sub(t0) < liveTPLimitWait {
+		return true
+	}
+	delete(l.mirrorDefer, sym)
+	l.logf("WARN mirror close of %s: tp limit not filled after %s, closing at market", sym, liveTPLimitWait)
+	return false
 }
 
 // recordClose writes the real fills of the round trip (entry and exit prices, realized PnL, fees).
@@ -750,11 +878,18 @@ func (d *Desk) liveReconcile(ctx context.Context, now time.Time) {
 					d.persist()
 				}
 			}
+		case d.B.Positions[s] == nil && lp.TPOrder != 0 && lp.TPPending > 0:
+			l.tpLimitPending(ctx, s, lp, ep, now)
 		case d.B.Positions[s] == nil:
 			l.logf("WARN %s is open on the exchange but closed on the shadow ledger: closing it", s)
 			l.exit(ctx, s, "ledger_flat")
 		default:
-			if math.Abs(math.Abs(ep.Amt)-lp.Qty) > lp.Qty*0.02 {
+			if q := math.Abs(ep.Amt); lp.TPOrder != 0 && q > 0 && q < lp.Qty {
+				// the TP limit filled in part: the rest stays covered by the closePosition stop and the working limit
+				l.logf("%s tp limit partly filled: %g of %g left", s, q, lp.Qty)
+				lp.Qty = q
+				l.save()
+			} else if math.Abs(q-lp.Qty) > lp.Qty*0.02 {
 				l.logf("WARN %s exchange qty %g differs from recorded %g", s, ep.Amt, lp.Qty)
 			}
 			if lp.Entry <= 0 && ep.Entry > 0 {
