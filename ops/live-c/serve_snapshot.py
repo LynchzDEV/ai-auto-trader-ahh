@@ -4,7 +4,7 @@
 Runs on the box (not the Vultr server). No ingest token is copied to the server; no API key leaves it.
 The HTTP server is 127.0.0.1 only and has no controls.
 """
-import json, os, subprocess, threading, time, datetime
+import json, os, subprocess, threading, time, datetime, urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -84,6 +84,133 @@ def loop():
         time.sleep(POLL if fails == 0 else min(60, 5 * fails))
 
 
+# ---- Mark-to-market for the dashboard (box side only; the Vultr runner is not touched) ----
+# The runner's snapshot writes "mark": entry for every live position (live_snapshot.go), so the dashboard showed
+# Mark == Entry and no P/L. Here we replace it with Binance's current mark price (public premiumIndex on
+# www.binance.com; the box gets 451 from fapi.binance.com) and compute the unrealized P/L per position.
+MARK_URL = os.environ.get("LIVE_C_MARK_URL", "https://www.binance.com/fapi/v1/premiumIndex")
+MARK_TTL = float(os.environ.get("LIVE_C_MARK_TTL", "10"))        # seconds a fetched mark is reused
+MARK_MAX_AGE = float(os.environ.get("LIVE_C_MARK_MAX_AGE", "90"))  # older than this = unavailable -> "—"
+BAN_FILE = os.environ.get("LIVE_C_BAN_FILE", "/home/box/ahh-ops/grok-desk/pdesk/binance_ban.json")
+marks_lock = threading.Lock()
+marks_cache = {}   # symbol -> (mark, fetched_at)
+marks_state = {"blocked_until": 0.0, "last_try": 0.0, "last_error": None}
+
+
+def _num(x):
+    try:
+        v = float(x)
+        return v if v == v else None
+    except Exception:
+        return None
+
+
+def _ban_until():
+    try:
+        return float(json.load(open(BAN_FILE)).get("until") or 0) / 1000.0
+    except Exception:
+        return 0.0
+
+
+def _fetch_marks(symbols):
+    """One public premiumIndex call for all open symbols. 418/429 are final: stop calling for a while."""
+    now = time.time()
+    if now < marks_state["blocked_until"] or now < _ban_until():
+        marks_state["last_error"] = "binance ban/backoff active"
+        return
+    if now - marks_state["last_try"] < 5:
+        return
+    marks_state["last_try"] = now
+    url = MARK_URL
+    if len(symbols) == 1:
+        url += "?symbol=" + urllib.request.quote(symbols[0])
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "grokdesk-dashboard/1.0"})
+        with urllib.request.urlopen(req, timeout=6) as r:
+            data = json.loads(r.read())
+        rows = data if isinstance(data, list) else [data]
+        got = 0
+        for row in rows:
+            sym, mp = row.get("symbol"), _num(row.get("markPrice"))
+            if sym and mp and mp > 0:
+                marks_cache[sym] = (mp, time.time())
+                got += 1
+        marks_state["last_error"] = None if got else "no markPrice in response"
+    except urllib.error.HTTPError as e:
+        marks_state["last_error"] = f"HTTP {e.code}"
+        if e.code in (418, 429):
+            marks_state["blocked_until"] = time.time() + 3600
+            log(f"mark fetch {e.code}: backing off 1h (final)")
+    except Exception as e:
+        marks_state["last_error"] = f"{type(e).__name__}"
+
+
+def live_marks(symbols):
+    with marks_lock:
+        now = time.time()
+        need = [s for s in symbols if s not in marks_cache or now - marks_cache[s][1] >= MARK_TTL]
+        if need:
+            _fetch_marks(need)
+        out = {}
+        for s in symbols:
+            if s in marks_cache and time.time() - marks_cache[s][1] <= MARK_MAX_AGE:
+                out[s] = marks_cache[s]
+        return out, marks_state["last_error"]
+
+
+def enrich_marks(o):
+    """Set each open position's mark to the real Binance mark price and compute unrealized P/L.
+    short P/L = (entry - mark) * qty ; long P/L = (mark - entry) * qty. No mark -> mark/P/L = null (UI shows —)."""
+    positions = o.get("positions")
+    if not isinstance(positions, list):
+        return o
+    syms = sorted({p.get("symbol") for p in positions if isinstance(p, dict) and p.get("symbol")})
+    marks, err = live_marks(syms) if syms else ({}, None)
+    total, all_known = 0.0, True
+    for p in positions:
+        if not isinstance(p, dict):
+            continue
+        entry, qty = _num(p.get("entry")), _num(p.get("qty"))
+        m = marks.get(p.get("symbol"))
+        if not m or not entry or entry <= 0 or qty is None:
+            p["runner_mark"] = p.get("mark")  # what the runner sent (its entry fallback)
+            p["mark"] = None
+            p["mark_source"] = "unavailable"
+            p["unrealized_pnl"] = None
+            p["pnl_price_pct"] = None
+            p["roe_pct"] = None
+            all_known = False
+            continue
+        mark, at = m
+        short = str(p.get("side", "")).lower() == "short"
+        pnl = (entry - mark) * qty if short else (mark - entry) * qty
+        notional = abs(qty) * entry
+        lev = _num(p.get("leverage")) or 1.0
+        margin = _num(p.get("margin")) or (notional / lev if lev > 0 else notional)
+        p["runner_mark"] = p.get("mark")
+        p["mark"] = mark
+        p["mark_source"] = "binance_mark"
+        p["mark_at"] = datetime.datetime.fromtimestamp(at, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        p["unrealized_pnl"] = round(pnl, 4)
+        p["pnl_price_pct"] = round(100 * pnl / notional, 4) if notional > 0 else None
+        p["roe_pct"] = round(100 * pnl / margin, 4) if margin > 0 else None
+        total += pnl
+    acct = o.get("account")
+    if isinstance(acct, dict):
+        if not positions:
+            acct["unrealized_pnl"] = 0.0
+        else:
+            acct["unrealized_pnl"] = round(total, 4) if all_known else None
+    if syms:
+        o["marks"] = {s: marks[s][0] for s in marks}
+        st = o.get("status")
+        if isinstance(st, dict):
+            st["marks_source"] = "binance premiumIndex (www.binance.com)" if marks else "unavailable"
+            if err and not marks:
+                st["marks_error"] = err
+    return o
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
@@ -110,7 +237,11 @@ class Handler(BaseHTTPRequestHandler):
                 o["status"] = {}
             if pulled and time.time() - pulled > 120:
                 o["status"]["desk_stale"] = True
-                body = json.dumps(o).encode()
+            try:
+                enrich_marks(o)
+            except Exception as e:
+                log(f"mark enrich error: {type(e).__name__}")
+            body = json.dumps(o).encode()
         except Exception:
             pass
         self.send_response(200)

@@ -3,7 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 
 export type Pt = { t: number; equity: number }
 export type Trade = { symbol: string; side: string; qty?: number; entry?: number; exit?: number; open_time?: number; close_time: number; net_pnl: number; fees?: number; reason?: string }
-export type Position = { symbol: string; side: string; entry?: number; mark?: number; leverage?: number; notional?: number; stop?: number; take?: number; unrealized_pnl?: number; roe_pct?: number; open_time?: number; held_mins?: number; reason?: string }
+export type Position = { symbol: string; side: string; qty?: number; entry?: number; mark?: number | null; leverage?: number; notional?: number; stop?: number; take?: number; unrealized_pnl?: number | null; roe_pct?: number | null; pnl_price_pct?: number | null; mark_source?: string; open_time?: number; held_mins?: number; reason?: string }
 export type Version = { n?: number; name?: string; config_name?: string; started_ms?: number; ended_ms?: number | null; start_equity?: number; end_equity?: number; equity?: number; net_pnl?: number; net_pnl_pct?: number; trades?: number; win_rate_pct?: number | null; max_drawdown_pct?: number; note?: string; trade_list?: Trade[] }
 export type Account = { equity?: number; ledger_equity?: number; initial_equity?: number; realized_pnl?: number; unrealized_pnl?: number; day_pnl?: number; fees_paid?: number; drawdown_pct?: number; peak_equity?: number; open_positions?: number; closed_trades?: number; win_rate_pct?: number; killed?: boolean; target_equity?: number }
 export type CoinScan = { at?: string; symbol: string; leg?: string; result?: string }

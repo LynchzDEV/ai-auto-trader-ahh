@@ -19,17 +19,29 @@ function Stat({ k, v, cls }: { k: string; v: React.ReactNode; cls?: string }) {
   )
 }
 
+/** Price move % since entry (P/L over entry notional, before leverage). Falls back to deriving it from P/L and size. */
+function pricePct(p: Position): number | null {
+  if (isn(p.pnl_price_pct)) return p.pnl_price_pct
+  const notional = isn(p.notional) && p.notional > 0 ? p.notional : isn(p.qty) && isn(p.entry) ? Math.abs(p.qty) * p.entry : null
+  if (isn(p.unrealized_pnl) && notional) return (100 * p.unrealized_pnl) / notional
+  if (isn(p.roe_pct) && isn(p.leverage) && p.leverage > 0) return p.roe_pct / p.leverage
+  return null
+}
+
 function PositionCard({ p }: { p: Position }) {
   const held = isn(p.held_mins) ? p.held_mins : isn(p.open_time) ? (Date.now() - p.open_time) / 60000 : null
   const reason = String(p.reason || '')
   return (
     <div data-pos className="rounded-xl bg-white/[0.03] px-3.5 py-3">
-      <div className="flex items-baseline justify-between gap-3">
-        <div className="min-w-0 truncate text-[15px] font-semibold">{p.symbol} <span className={cn('ml-1 text-[12px] font-medium', p.side === 'long' ? 'text-emerald-300/80' : 'text-rose-300/80')}>{p.side}{isn(p.leverage) ? ' ' + p.leverage + 'x' : ''}</span></div>
-        <div className={cn('num text-[15px] font-semibold', tone(p.unrealized_pnl))}>{sgn(p.unrealized_pnl, 2)} <span className="text-[12px]">{sgn(p.roe_pct, 1, '%')}</span></div>
+      <div className="min-w-0 truncate text-[15px] font-semibold">{p.symbol} <span className={cn('ml-1 text-[12px] font-medium', p.side === 'long' ? 'text-emerald-300/80' : 'text-rose-300/80')}>{p.side}{isn(p.leverage) ? ' ' + p.leverage + 'x' : ''}</span></div>
+      <div data-pnl className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span className="text-[12px] text-zinc-500">P/L</span>
+        <span className={cn('num text-[15px] font-semibold', tone(p.unrealized_pnl))}>{isn(p.unrealized_pnl) ? sgn(p.unrealized_pnl, 2) + ' USDT' : '—'}</span>
+        <span className={cn('num text-[12px]', tone(pricePct(p)))}>{isn(pricePct(p)) ? sgn(pricePct(p), 2, '%') + ' price' : '— price'}</span>
+        {isn(p.leverage) && p.leverage > 1 && <span className={cn('num text-[12px]', tone(p.roe_pct))}>{isn(p.roe_pct) ? '· ROE ' + sgn(p.roe_pct, 1, '%') : ''}</span>}
       </div>
       <div className="num mt-1.5 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[12px] text-zinc-400">
-        <span>Entry {px(p.entry)}</span><span>Mark {px(p.mark)}</span>
+        <span>Entry {px(p.entry)}</span><span>Mark {isn(p.mark) ? px(p.mark) : '—'}</span>
         <span>Stop {px(p.stop)}</span><span>Target {px(p.take)}</span>
         <span>Size {nf(p.notional, 0)}</span><span>Held {dur(held)}</span>
       </div>
