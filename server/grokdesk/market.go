@@ -30,6 +30,18 @@ type Market struct {
 	binDownUntil time.Time
 }
 
+// marketTransport pings idle HTTP/2 connections so a silently dead connection to
+// www.binance.com is closed after ~25s instead of every request on it timing out
+// (Dec 8 2026: livec-twin roll scans stalled 11-15 min with all calls hung on one h2 conn).
+var marketTransport = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 10 * time.Second, WriteByteTimeout: 15 * time.Second}
+	t.ResponseHeaderTimeout = 20 * time.Second
+	return t
+}()
+
+var marketHTTP = &http.Client{Timeout: 30 * time.Second, Transport: marketTransport}
+
 func (m *Market) note(k, v string) {
 	if m.Sources == nil {
 		m.Sources = map[string]string{}
@@ -54,7 +66,7 @@ func (m *Market) get(ctx context.Context, path string, q url.Values, out any) er
 	}
 	cl := m.HTTP
 	if cl == nil {
-		cl = &http.Client{Timeout: 30 * time.Second}
+		cl = marketHTTP
 	}
 	u := m.Base + path
 	if len(q) > 0 {
@@ -82,6 +94,9 @@ func (m *Market) get(ctx context.Context, path string, q url.Values, out any) er
 		resp, err := cl.Do(req)
 		if err != nil {
 			last = err
+			if cl == marketHTTP {
+				marketTransport.CloseIdleConnections() // drop a dead pooled conn before the retry
+			}
 			continue
 		}
 		if isBin {
