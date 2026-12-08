@@ -52,13 +52,14 @@ function PositionCard({ p }: { p: Position }) {
 }
 
 function TradeRow({ t }: { t: Trade }) {
-  const held = isn(t.close_time) && isn(t.open_time) ? (t.close_time - t.open_time) / 60000 : null
+  // open_time 0 = unknown (live-c round trips before the poller attached it): hide the held time instead of showing ~20,000 days.
+  const held = isn(t.close_time) && isn(t.open_time) && t.open_time > 0 && t.open_time <= t.close_time ? (t.close_time - t.open_time) / 60000 : null
   return (
     <div className="flex min-h-14 items-center gap-3 border-b border-white/5 px-3.5 py-2.5 last:border-0">
       <span className={cn('h-8 w-1 shrink-0 rounded-full', t.net_pnl >= 0 ? 'bg-up' : 'bg-down')} />
       <div className="min-w-0 flex-1">
         <div className="truncate text-[14px] font-medium">{t.symbol} <span className="text-[12px] text-zinc-500">{t.side}</span></div>
-        <div className="truncate text-[12px] text-zinc-500">{closeReasonText(t)} · {dur(held)} · {when(t.close_time)}</div>
+        <div className="truncate text-[12px] text-zinc-500">{[closeReasonText(t), held != null ? dur(held) : '', when(t.close_time)].filter(Boolean).join(' · ')}</div>
       </div>
       <div className={cn('num text-[14px] font-semibold', tone(t.net_pnl))}>{sgn(t.net_pnl, 2)}</div>
     </div>
@@ -105,7 +106,7 @@ export function DeskDetail({ snap, id, now }: { snap: Snapshot; id: string; now:
     <motion.div key={d.id} className="@container" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
       <div className="flex items-center gap-2 px-1 pt-2">
         <span className="size-2.5 rounded-full" style={{ background: colorOf(d, i) }} />
-        <h1 className="flex min-w-0 text-[17px] font-semibold"><DeskName d={d} /></h1>
+        <h1 className="flex min-w-0 text-[17px] font-semibold"><DeskName d={d} badgeShown={isLive(d) && !!liveModeOf(d)} /></h1>
         {isLive(d) && liveModeOf(d) && <Badge tone={liveModeOf(d) === 'LIVE' ? 'bad' : liveModeOf(d) === 'TESTNET' ? 'warn' : 'neutral'}>{liveModeOf(d)}</Badge>}
         {f.flag && <Badge tone="bad">{f.flag}</Badge>}
         <span className="ml-auto flex shrink-0 flex-col items-end gap-0.5 whitespace-nowrap text-[12px] text-zinc-500 sm:flex-row sm:items-center sm:gap-2">

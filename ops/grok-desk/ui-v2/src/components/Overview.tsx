@@ -217,7 +217,7 @@ function LiveRow({ d, snap, now, i, active, pulse, delay = 0 }: { d: Desk; snap:
       <Dot live={f.live} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <DeskName d={d} className="font-medium text-zinc-200" />
+          <DeskName d={d} className="font-medium text-zinc-200" badgeShown={!!mode} />
           {mode && <Badge tone={mode === 'LIVE' ? 'bad' : mode === 'TESTNET' ? 'warn' : 'neutral'}>{mode}</Badge>}
           {f.flag && <Badge tone="bad">{f.flag}</Badge>}
           {d.error && <Badge tone="bad">no data</Badge>}

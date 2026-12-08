@@ -45,6 +45,10 @@ def pull_once():
         if any(s in k.lower() for s in ("secret", "api_key", "apikey", "token", "password")):
             raise RuntimeError("refusing snapshot field " + k)
     o["pulled_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        remember_open_positions(o)
+    except Exception as e:
+        log(f"levels remember error: {type(e).__name__}")
     body = json.dumps(o, indent=2).encode()
     os.makedirs(BOX_DIR, exist_ok=True)
     tmp = SNAP + ".tmp"
@@ -211,6 +215,97 @@ def enrich_marks(o):
     return o
 
 
+# ---- Stop/take/open time for closed round trips (box side only; the Vultr runner is not touched) ----
+# The runner's closed-trade list has no stop/take and open_time 0. While a position is open, the snapshot does carry
+# stop/take/open_time, so remember them per symbol+open in a small box-side file and attach them to the matching
+# closed trade later. Past trades were seeded from the server's read-only logs (entry-time sl/tp %, trades.jsonl open time).
+LEVELS = os.environ.get("LIVE_C_LEVELS", os.path.join(BOX_DIR, "trade_levels.json"))
+levels_lock = threading.Lock()
+
+
+def _pos_num(x):
+    v = _num(x)
+    return v if v is not None and v > 0 else None
+
+
+def load_levels():
+    try:
+        o = json.load(open(LEVELS))
+        return o if isinstance(o, dict) else {}
+    except Exception:
+        return {}
+
+
+def remember_open_positions(o):
+    """Record stop/take/open_time of every open position (key symbol|open_time)."""
+    positions = o.get("positions")
+    if not isinstance(positions, list):
+        return
+    with levels_lock:
+        lv = load_levels()
+        changed = False
+        for p in positions:
+            if not isinstance(p, dict) or not p.get("symbol"):
+                continue
+            ot = _pos_num(p.get("open_time")) or _pos_num(p.get("opened_ms"))
+            if not ot:
+                continue
+            key = f"{p['symbol']}|{int(ot)}"
+            rec = {"symbol": p["symbol"], "side": p.get("side"), "open_time": int(ot), "entry": _pos_num(p.get("entry")),
+                   "stop": _pos_num(p.get("stop")), "take": _pos_num(p.get("take")), "source": "snapshot open position"}
+            old = lv.get(key)
+            if old is None or any(old.get(k) != rec[k] for k in ("stop", "take", "entry", "side")):
+                if old is not None:  # keep a previously known level if the snapshot drops it
+                    for k in ("stop", "take"):
+                        if rec[k] is None and old.get(k) is not None:
+                            rec[k] = old[k]
+                lv[key] = rec
+                changed = True
+        if changed:
+            tmp = LEVELS + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(lv, f, indent=1, sort_keys=True)
+            os.replace(tmp, LEVELS)
+
+
+def enrich_trades(o):
+    """Attach stop/take/open_time from the remembered levels to closed trades that lack them."""
+    trades = o.get("trades")
+    if not isinstance(trades, list):
+        return o
+    with levels_lock:
+        recs = [r for r in load_levels().values() if isinstance(r, dict)]
+    for t in trades:
+        if not isinstance(t, dict) or not t.get("symbol"):
+            continue
+        ct = _pos_num(t.get("close_time"))
+        side = str(t.get("side") or "").lower()
+        cands = [r for r in recs if r.get("symbol") == t["symbol"] and (not side or not r.get("side") or str(r.get("side")).lower() == side)]
+        best = None
+        t_open = _pos_num(t.get("open_time"))
+        if t_open:
+            m = [r for r in cands if _pos_num(r.get("open_time")) and abs(r["open_time"] - t_open) <= 10000]
+            best = m[0] if m else None
+        if best is None and ct:
+            m = [r for r in cands if _pos_num(r.get("close_time")) and abs(r["close_time"] - ct) <= 15000]
+            if m:
+                best = min(m, key=lambda r: abs(r["close_time"] - ct))
+        if best is None and ct:
+            # latest remembered open of this symbol that started before this close (and is not tied to a later close)
+            m = [r for r in cands if _pos_num(r.get("open_time")) and r["open_time"] <= ct
+                 and not (_pos_num(r.get("close_time")) and r["close_time"] < ct - 15000)]
+            if m:
+                best = max(m, key=lambda r: r["open_time"])
+        if best is None:
+            continue
+        if not t_open and _pos_num(best.get("open_time")):
+            t["open_time"] = int(best["open_time"])
+        for k in ("stop", "take"):
+            if not _pos_num(t.get(k)) and _pos_num(best.get(k)):
+                t[k] = best[k]
+    return o
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
@@ -241,6 +336,11 @@ class Handler(BaseHTTPRequestHandler):
                 enrich_marks(o)
             except Exception as e:
                 log(f"mark enrich error: {type(e).__name__}")
+            try:
+                remember_open_positions(o)
+                enrich_trades(o)
+            except Exception as e:
+                log(f"trade levels enrich error: {type(e).__name__}")
             body = json.dumps(o).encode()
         except Exception:
             pass

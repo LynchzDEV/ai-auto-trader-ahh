@@ -51,8 +51,10 @@ function exchangeExitText(t: Trade): string {
   const x = t as TradeLevels
   const stop = [x.stop, x.sl, x.stop_price].find(pos)
   const take = [x.take, x.tp, x.take_price].find(pos)
-  if (!pos(t.exit) || !pos(stop) || !pos(take)) return 'closed on exchange'
-  return Math.abs(t.exit - stop) <= Math.abs(t.exit - take) ? 'stop hit' : 'target hit'
+  if (pos(t.exit) && pos(stop) && pos(take)) return Math.abs(t.exit - stop) <= Math.abs(t.exit - take) ? 'stop hit' : 'target hit'
+  // No stop/target known: the exchange only closes a position through its stop or its target, so use the realized result.
+  if (isn(t.net_pnl) && t.net_pnl !== 0) return t.net_pnl < 0 ? 'stop hit' : 'target hit'
+  return 'closed on exchange'
 }
 
 const pos = (v: unknown): v is number => isn(v) && v > 0
