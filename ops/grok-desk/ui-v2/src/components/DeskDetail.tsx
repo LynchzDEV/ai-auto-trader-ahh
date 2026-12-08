@@ -37,7 +37,7 @@ function PositionCard({ p }: { p: Position }) {
       <div data-pnl className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span className="text-[12px] text-zinc-500">P/L</span>
         <span className={cn('num text-[15px] font-semibold', tone(p.unrealized_pnl))}>{isn(p.unrealized_pnl) ? sgn(p.unrealized_pnl, 2) + ' USDT' : '—'}</span>
-        <span className={cn('num text-[12px]', tone(pricePct(p)))}>{isn(pricePct(p)) ? sgn(pricePct(p), 2, '%') + ' price' : '— price'}</span>
+        {isn(pricePct(p)) && <span className={cn('num text-[12px]', tone(pricePct(p)))}>{sgn(pricePct(p), 2, '%') + ' price'}</span>}
         {isn(p.leverage) && p.leverage > 1 && <span className={cn('num text-[12px]', tone(p.roe_pct))}>{isn(p.roe_pct) ? '· ROE ' + sgn(p.roe_pct, 1, '%') : ''}</span>}
       </div>
       <div className="num mt-1.5 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[12px] text-zinc-400">
