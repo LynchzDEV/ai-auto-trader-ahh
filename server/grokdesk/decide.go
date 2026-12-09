@@ -154,7 +154,7 @@ func (d *Desk) pollDecisions(ctx context.Context) {
 
 func (d *Desk) preCheckEntry(dc Decision) error {
 	s := d.S.Settings
-	if d.B.Killed {
+	if d.B.Killed || killSet(d.C.KillFile) { // the kill file is honoured at once, not only at the next cycle
 		return fmt.Errorf("kill switch is on")
 	}
 	if d.B.Halted {

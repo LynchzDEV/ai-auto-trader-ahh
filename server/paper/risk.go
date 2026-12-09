@@ -130,7 +130,11 @@ func (l Limits) ValidationConfig(equity float64) *decision.ValidationConfig {
 
 func rewardOK(side string, entry, stop, take, min float64) bool {
 	if min <= 0 {
-		return stop > 0 && take > 0
+		// No ratio required, but the stop and target must still sit on the correct sides of the entry.
+		if side == "long" {
+			return stop > 0 && take > 0 && stop < entry && take > entry
+		}
+		return stop > 0 && take > 0 && stop > entry && take < entry
 	}
 	if side == "long" {
 		risk := entry - stop

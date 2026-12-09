@@ -46,6 +46,12 @@ type StatusError struct {
 func (e *StatusError) Error() string { return fmt.Sprintf("http %d: %s", e.Code, e.Body) }
 
 func (m *Market) get(ctx context.Context, path string, q url.Values, out any) error {
+	isBin := strings.Contains(m.Base, "binance")
+	if isBin {
+		if u := sharedBanUntil(); u.After(time.Now()) { // shared ban file: never poke Binance while banned/backing off
+			return &StatusError{418, "binance ban/back-off until " + u.Format(time.RFC3339) + " (shared ban file, no request sent)"}
+		}
+	}
 	cl := m.HTTP
 	if cl == nil {
 		cl = &http.Client{Timeout: 30 * time.Second}
@@ -90,6 +96,10 @@ func (m *Market) get(ctx context.Context, path string, q url.Values, out any) er
 				return fmt.Errorf("decode %s: %w", path, err)
 			}
 			return nil
+		case isBin && (resp.StatusCode == 418 || resp.StatusCode == 429):
+			// A ban answer is final: record it for every desk and stop (retrying during a ban extends it).
+			sharedBanRecord(resp.StatusCode, string(body), resp.Header.Get("Retry-After"))
+			return &StatusError{resp.StatusCode, trunc(string(body), 120)}
 		case resp.StatusCode == 418 || resp.StatusCode == 429 || resp.StatusCode >= 500:
 			last = &StatusError{resp.StatusCode, trunc(string(body), 120)}
 			continue

@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""pdesk minute-cadence engine (PAPER ONLY, no keys, no orders). Same Desk class as engine.py (ledger, stops, funding, snapshot,
+versions, kill file) but the entry scan runs EVERY MINUTE on rolling bars built from 1m klines, and the hot ranking is refreshed
+every `rerank_mins` (config) instead of only at 15m closes.
+desk.json: "engine": "roll", "roll": {"bar_mins": 15, "rerank_mins": 5, "scan_top_n": 20, "min_bars": 120, "max_late_s": 25}.
+Rate use (Binance): K one-minute kline calls (limit 3, weight 1) per minute + 1 ticker/premium call per re-rank + 1 call per open position per minute.
+During a Binance ban (shared pdesk/binance_ban.json) everything comes from Gate.io; on a source change the 1m history is rebuilt (volume units differ)."""
+import sys, os, time, json, traceback
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import numpy as np
+import engine as E
+import strats
+from engine import now_ms, iso, get, gget, BanError, ban_until
+
+def bars_from_1m(a, n):
+    """a: [t,o,h,l,c,qv] closed 1m rows (oldest first). Returns n-minute rolling bars ending at the last row, as [open_t,o,h,l,c,qv]; only the
+    gap-free suffix is used. Bar edges are aligned to the LAST minute (this is what the backtest's phase-offset bars do)."""
+    if len(a) < n: return a[:0]
+    gap = np.nonzero(np.diff(a[:, 0]) != 60_000)[0]
+    if len(gap): a = a[gap[-1] + 1:]
+    m = (len(a) // n) * n
+    if m < n: return a[:0]
+    a = a[len(a) - m:].reshape(-1, n, 6)
+    return np.column_stack([a[:, 0, 0], a[:, 0, 1], a[:, :, 2].max(1), a[:, :, 3].min(1), a[:, -1, 4], a[:, :, 5].sum(1)])
+
+_DVOL = {"t": 0, "chg": None, "v": None}
+def dvol_chg24():
+    """BTC DVOL (Deribit public index, hourly) and its 24h change; refreshed at most once per hour. Logging only (AT-12 finding 2)."""
+    t = now_ms()
+    if t - _DVOL["t"] < 3_600_000: return _DVOL["v"], _DVOL["chg"]
+    _DVOL["t"] = t
+    try:
+        import urllib.request
+        u = f"https://www.deribit.com/api/v2/public/get_volatility_index_data?currency=BTC&resolution=3600&start_timestamp={t - 26 * 3_600_000}&end_timestamp={t}"
+        d = json.loads(urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "pdesk-paper/1.0"}), timeout=10).read())["result"]["data"]
+        d.sort(key=lambda r: r[0]); last = d[-1]; old = min(d, key=lambda r: abs(r[0] - (last[0] - 86_400_000)))
+        _DVOL["v"] = float(last[4]); _DVOL["chg"] = float(last[4]) - float(old[4])
+    except Exception: pass
+    return _DVOL["v"], _DVOL["chg"]
+def stretch_of(h, side):
+    """AT-12 stretch = -side x (close / close 1440 min earlier - 1), from the desk's 1m history (None if that minute is missing)."""
+    try:
+        t0 = h[-1, 0] - 1440 * 60_000; k = np.searchsorted(h[:, 0], t0)
+        if k < len(h) and h[k, 0] == t0 and h[k, 4] > 0: return float(-side * (h[-1, 4] / h[k, 4] - 1))
+    except Exception: pass
+    return None
+
+class RollDesk(E.Desk):
+    prem = {}
+    source = "binance"
+    def fetch1m(self, sym, limit, end=None):
+        t = now_ms()
+        if self.src == "gate" or ban_until() > t:
+            self.src = "gate"
+            q = f"candlesticks?contract={sym[:-4]}_USDT&interval=1m&limit={min(limit, 2000)}" + (f"&to={end // 1000}" if end else "")
+            k = gget(q); a = np.array([[int(x["t"]) * 1000, float(x["o"]), float(x["h"]), float(x["l"]), float(x["c"]), float(x.get("sum") or 0)] for x in k])
+        else:
+            q = dict(symbol=sym, interval="1m", limit=min(limit, 1500));
+            if end: q["endTime"] = end
+            k = get("klines", **q); a = np.array([[float(x[0]), float(x[1]), float(x[2]), float(x[3]), float(x[4]), float(x[7])] for x in k])
+        if not len(a): return a
+        return a[a[:, 0] + 60_000 <= now_ms()]
+    def update_hist(self, sym, need):
+        h = self.h1.get(sym); last_closed = (now_ms() // 60_000) * 60_000 - 60_000
+        if h is None or len(h) == 0 or h[-1, 0] < last_closed - 20 * 60_000:      # new symbol or big gap: (re)load
+            a = self.fetch1m(sym, 1500)
+            for _ in range(6):
+                if not len(a) or len(a) >= need + 200: break
+                b = self.fetch1m(sym, 1500, end=int(a[0, 0]) - 1)
+                if not len(b): break
+                a = np.vstack([b, a])
+            self.h1[sym] = a; return
+        if h[-1, 0] >= last_closed: return
+        a = self.fetch1m(sym, min(1500, int((last_closed - h[-1, 0]) // 60_000) + 2))
+        if len(a):
+            a = a[a[:, 0] > h[-1, 0]]
+            h = np.vstack([h, a]) if len(a) else h
+        self.h1[sym] = h[-(need + 200):]
+    def live_price(self, sym):
+        """Current price at the moment of entry (not the minute-open the backtest assumes), so latency costs show up in the paper results."""
+        last = float(self.h1[sym][-1, 4])
+        try:
+            if self.src == "gate" or ban_until() > now_ms(): return float(gget(f"tickers?contract={sym[:-4]}_USDT")[0]["last"])
+            return float(get("ticker/price", symbol=sym)["price"])
+        except Exception: return last
+    def minute(self, m):
+        R = self.cfg["roll"]; L = self.L; info = dict(at=iso(), minute=iso(m)); t0 = now_ms()
+        try:
+            self.manage()
+            if (m - self.last_rank) >= int(R.get("rerank_mins", 5)) * 60_000 or not self.top:
+                prev = self.src; self.top, self.ranked = self.universe(); self.last_rank = m
+                self.src = getattr(self, "source", "binance")
+                if prev != self.src: self.log(f"data source {prev} -> {self.src}: rebuilding 1m history"); self.h1 = {}
+            scan = self.top[: int(R.get("scan_top_n", 20))]
+            legs = R.get("legs") or [dict(name="main", bar_mins=int(R.get("bar_mins", 15)), min_bars=int(R.get("min_bars", 120)), params=self.cfg["strategy"].get("params", {}))]
+            need = max(int(l["min_bars"]) * int(l["bar_mins"]) for l in legs)
+            data = {}
+            syms = list(dict.fromkeys(scan + [p["symbol"] for p in L["positions"]]))
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(int(R.get("threads", 6))) as ex:
+                futs = {s: ex.submit(self.update_hist, s, need) for s in syms}
+            fresh = []
+            for s in syms:
+                try:
+                    futs[s].result()
+                    h = self.h1.get(s)
+                    if h is None or not len(h) or int(h[-1, 0]) + 60_000 != m: continue     # need the minute that just closed
+                    L["marks"][s] = float(h[-1, 4]); fresh.append(s)
+                except BanError: raise
+                except Exception as e: self.log(f"hist {s} error {type(e).__name__}: {str(e)[:80]}")
+            sigs = []; scanned = set()
+            for lg in legs:
+                bm, minb = int(lg["bar_mins"]), int(lg["min_bars"]); data = {}
+                if lg.get("aligned") and m % (bm * 60_000) != 0: continue      # AT-1: judge this leg only at its aligned bar close
+                lscan = scan[: int(lg["top_n"])] if lg.get("top_n") else scan     # AT-1: per-leg top-N
+                for s in fresh:
+                    if s not in lscan: continue
+                    b = bars_from_1m(self.h1[s], bm)
+                    if len(b) >= minb: data[s] = b
+                scanned |= set(data)
+                ctx = dict(top=[s for s in lscan if s in data], data=data, cfg=dict(lg["params"], min_bars=minb), ranked=self.ranked)
+                for g in self.strategy.signals(ctx):
+                    st = stretch_of(self.h1[g["symbol"]], g["side"]); dv, dvc = dvol_chg24()
+                    g["meta"] = dict(leg=lg["name"], stretch=None if st is None else round(st, 4), dvol=dv, dvol_chg24=None if dvc is None else round(dvc, 2))
+                    ss = lg.get("stretch_size")      # AT-1/AT-12: risk multiplier by stretch, e.g. {"thr": 0.186, "hi": 1.5, "lo": 0.5}
+                    if ss:
+                        g["risk_mult"] = float(ss["hi"]) if (st is not None and st >= float(ss["thr"])) else float(ss["lo"]); g["meta"]["risk_mult"] = g["risk_mult"]
+                    g["reason"] = f"{lg['name']}: " + g["reason"] + (f", stretch {100*st:+.1f}%" if st is not None else "") + (f", x{g['risk_mult']} risk" if ss else ""); sigs.append(g)
+            info.update(universe=len(scan), scanned=len(scanned), signals=[dict(symbol=s["symbol"], side=s["side"], reason=s["reason"]) for s in sigs])
+            late = (now_ms() - m) / 1000; opened = []
+            killed = L["killed"] or os.path.exists(self.kill_path)
+            if late > float(R.get("max_late_s", 25)): info["skipped"] = "late"
+            elif killed: info["skipped"] = "killed"
+            elif L["halted"]: info["skipped"] = "halted"
+            elif self.src == "gate" and not R.get("entries_on_gate", False): info["skipped"] = "gate_source_no_entries"   # volume ratios are calibrated on Binance data
+            else:
+                for s in sorted(sigs, key=lambda x: -x.get("rank_key", 0)):
+                    if len(L["positions"]) >= int(self.cfg.get("max_positions", 6)): break
+                    if any(p["symbol"] == s["symbol"] for p in L["positions"]): continue
+                    p = self.open_pos(s["symbol"], s, self.live_price(s["symbol"]), s["reason"])
+                    if p: opened.append(s["symbol"])
+            info["opened"] = opened
+        except BanError as e: info["skipped"] = "binance_ban"; info["error"] = str(e)
+        except Exception as e: info["error"] = f"{type(e).__name__}: {e}"; self.log("minute error " + traceback.format_exc()[-600:])
+        L["cycles"] += 1; L["last_cycle"] = now_ms(); L["last_bar"] = m
+        info.update(equity=round(self.equity(), 2), open=len(L["positions"]), source=self.src, took_s=round((now_ms() - t0) / 1000, 1))
+        if info.get("signals") or info.get("error") or L["cycles"] % 15 == 0: self.jlog("cycles.jsonl", info)     # full detail only when something happens
+        else: self.jlog("cycles.jsonl", dict(at=info["at"], minute=info["minute"], scanned=info.get("scanned"), signals=[], equity=info["equity"], open=info["open"], source=self.src, took_s=info["took_s"]))
+        if info.get("signals") or info.get("error"): self.log(f"minute {info['minute']} scanned {info.get('scanned')} signals {len(info.get('signals', []))} opened {info.get('opened')} eq {info['equity']}" + (f" skipped={info['skipped']}" if info.get("skipped") else "") + (f" ERROR {info['error']}" if info.get("error") else ""))
+    def run(self):
+        self.version_auto(); self.snapshot(); self.serve(); self.log(f"start {self.cfg['name']} strategy {self.cfg['strategy']['kind']} MINUTE-CADENCE (PAPER ONLY)")
+        self.h1 = {}; self.top = []; self.ranked = []; self.last_rank = 0; self.src = "binance"; last = (now_ms() // 60_000) * 60_000   # do not scan the minute we started in half-way
+        while True:
+            try:
+                t = now_ms(); m = (t // 60_000) * 60_000
+                if m > last and t - m >= 3000:
+                    self.minute(m); last = m; self.save(); self.snapshot()
+            except Exception: self.log("loop error " + traceback.format_exc()[-800:])
+            time.sleep(1)
+
+if __name__ == "__main__":
+    import argparse
+    p = argparse.ArgumentParser(); p.add_argument("--dir", required=True); p.add_argument("cmd", nargs="?", default="run"); p.add_argument("--note", default="")
+    a = p.parse_args()
+    if a.cmd == "run": RollDesk(a.dir).run()
+    else: E.main()

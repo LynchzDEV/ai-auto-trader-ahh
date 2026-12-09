@@ -894,6 +894,14 @@ func removeInvisibleRunes(s string) string {
 
 // parseDecisions extracts decisions from AI response (NOFX-style robust parsing)
 func parseDecisions(response string) ([]*Decision, int) {
+	// Step 0: a strictly valid JSON array of objects (inside the <decision>/<final_vote> tag if present) is decoded
+	// as-is. The regex extraction below stops at the first "}]" (even inside a reasoning string) and the quote
+	// normaliser turns smart quotes inside strings into bare '"'; either one used to turn a valid answer into a
+	// "JSON parsing failed" wait (INV-DP1, debate/parse_prop_test.go).
+	if out, n, ok := parseStrictDecisionArray(strings.TrimSpace(removeInvisibleRunes(response))); ok {
+		return out, n
+	}
+
 	// Step 1: Clean up the response
 	s := removeInvisibleRunes(response)
 	s = strings.TrimSpace(s)
@@ -985,6 +993,44 @@ func parseDecisions(response string) ([]*Decision, int) {
 	}
 
 	return convertRawDecisions(rawDecisions)
+}
+
+// parseStrictDecisionArray finds the first well-formed JSON array of objects in the response (or in its
+// <decision>/<final_vote> tag) with a real JSON decoder, so brackets and quotes inside strings are handled.
+func parseStrictDecisionArray(s string) ([]*Decision, int, bool) {
+	part := s
+	if m := reDecisionTag.FindStringSubmatch(s); m != nil && len(m) > 1 {
+		part = m[1]
+	} else if m := reFinalVoteTag.FindStringSubmatch(s); m != nil && len(m) > 1 {
+		part = m[1]
+	}
+	for i := 0; i < len(part); i++ {
+		if part[i] != '[' {
+			continue
+		}
+		var raw []struct {
+			Symbol          string  `json:"symbol"`
+			Action          string  `json:"action"`
+			Confidence      int     `json:"confidence"`
+			Leverage        int     `json:"leverage"`
+			PositionPct     float64 `json:"position_pct"`
+			PositionSizeUSD float64 `json:"position_size_usd"`
+			StopLoss        float64 `json:"stop_loss"`
+			TakeProfit      float64 `json:"take_profit"`
+			Reasoning       string  `json:"reasoning"`
+		}
+		var objs []map[string]json.RawMessage
+		dec := json.NewDecoder(strings.NewReader(part[i:]))
+		if dec.Decode(&objs) != nil || len(objs) == 0 {
+			continue
+		}
+		if json.Unmarshal([]byte(part[i:i+int(dec.InputOffset())]), &raw) != nil {
+			continue
+		}
+		out, n := convertRawDecisions(raw)
+		return out, n, true
+	}
+	return nil, 0, false
 }
 
 // convertRawDecisions converts raw parsed decisions to Decision structs

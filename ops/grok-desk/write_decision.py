@@ -13,7 +13,7 @@
            --wait SEC        wait for the desk's result and print it
            --dry             validate only
 """
-import argparse, json, sys, os, time, datetime as dt, re
+import argparse, json, math, sys, os, time, datetime as dt, re
 OPS = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser(add_help=True, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("--hold", action="store_true"); ap.add_argument("--reason", default="hold")
@@ -75,8 +75,26 @@ if exp - now > dt.timedelta(minutes=caps["max_decision_ttl_mins"]): warns.append
 if df["request_id"] != req["request_id"]: warns.append(f"request_id {df['request_id']} != latest {req['request_id']} (desk accepts only the latest + {1} previous)")
 age = (now - dt.datetime.fromisoformat(req["created_at"].replace("Z", "+00:00"))).total_seconds() / 60
 if age > 12: warns.append(f"latest request is {age:.0f} min old; is the desk running?")
+def bad_types(d):
+    """The Go desk decodes the whole file into typed structs: one NaN/Infinity, a fractional leverage or a string number
+    makes json.Unmarshal fail and the desk rejects every decision in the file (INV-WD1)."""
+    out = []
+    isnum = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    for k in ("confidence", "size_pct", "sl_pct", "tp_pct", "sl", "tp"):
+        if k in d and not isnum(d[k]): out.append(f"{k} {d[k]!r} is not a finite number")
+    if "leverage" in d:
+        if isnum(d["leverage"]) and float(d["leverage"]).is_integer(): d["leverage"] = int(d["leverage"])
+        else: out.append(f"leverage {d['leverage']!r} is not a whole number")
+    tr = d.get("trailing")
+    if tr is not None and not (isinstance(tr, dict) and all(isnum(tr.get(k, 0)) for k in ("activate_pct", "distance_pct"))):
+        out.append(f"trailing {tr!r} needs finite activate_pct/distance_pct")
+    for k in ("symbol", "action", "reason"):
+        if k in d and not isinstance(d[k], str): out.append(f"{k} must be a string")
+    return out
 entries = 0
 for d in df.get("decisions", []):
+    bt = bad_types(d) if isinstance(d, dict) else ["decision must be an object"]
+    if bt: errs.extend(f"{d.get('symbol', '?') if isinstance(d, dict) else '?'}: {x}" for x in bt); continue
     s, act = d.get("symbol", ""), d.get("action", "")
     if act not in ("LONG", "SHORT", "CLOSE", "HOLD"): errs.append(f"{s}: action {act!r} invalid"); continue
     if act == "HOLD": continue
@@ -108,11 +126,13 @@ if len(held) + entries > st["max_positions"]: warns.append(f"{len(held)} open + 
 for k_, v in (df.get("settings") or {}).items():
     pass
 
+try: out = json.dumps(df, indent=1, allow_nan=False)
+except ValueError as e: errs.append(f"decision file is not strict JSON ({e}); the desk would reject the whole file")
 for w in warns: print("WARN:", w, file=sys.stderr)
 if errs:
     for e in errs: print("ERROR:", e, file=sys.stderr)
     sys.exit(1)
-print(json.dumps(df, indent=1))
+print(out)
 if a.dry: print("(dry run, nothing written)"); sys.exit(0)
 os.makedirs(f"{OPS}/decisions/archive", exist_ok=True)
 tmp = f"{OPS}/decisions/.latest.tmp"
