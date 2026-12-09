@@ -181,31 +181,6 @@ func (s *Server) cleanupLimiters() {
 	}
 }
 
-// rateLimitMiddleware enforces rate limits per IP address (for http.HandlerFunc)
-func (s *Server) rateLimitMiddleware(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		// Extract IP from request
-		ip := r.RemoteAddr
-		if forwardedFor := r.Header.Get("X-Forwarded-For"); forwardedFor != "" {
-			// Use first IP in X-Forwarded-For chain
-			ip = strings.Split(forwardedFor, ",")[0]
-			ip = strings.TrimSpace(ip)
-		}
-
-		// Get rate limiter for this IP
-		limiter := s.getLimiter(ip)
-
-		// Check if request is allowed
-		if !limiter.Allow() {
-			log.Printf("SECURITY: Rate limit exceeded for IP %s", ip)
-			s.errorResponse(w, http.StatusTooManyRequests, "Rate limit exceeded. Please try again later.")
-			return
-		}
-
-		next(w, r)
-	}
-}
-
 // rateLimitHandler wraps an http.Handler with rate limiting
 func (s *Server) rateLimitHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

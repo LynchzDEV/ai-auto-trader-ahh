@@ -85,13 +85,6 @@ func (r *Runner) GetMetadata() *RunMetadata {
 	return r.metadata
 }
 
-// GetState returns current state
-func (r *Runner) GetState() *State {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.state
-}
-
 // GetEquityCurve returns the equity curve
 func (r *Runner) GetEquityCurve() []EquityPoint {
 	r.mu.RLock()
@@ -139,13 +132,6 @@ func (r *Runner) Start(ctx context.Context) error {
 	r.mu.Unlock()
 
 	return err
-}
-
-// Stop stops the running backtest
-func (r *Runner) Stop() {
-	if r.cancel != nil {
-		r.cancel()
-	}
 }
 
 // loop is the main simulation loop

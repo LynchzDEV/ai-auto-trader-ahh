@@ -199,17 +199,3 @@ func (m *Manager) Delete(runID string) error {
 
 	return nil
 }
-
-// LoadKlines loads klines for a backtest
-func (m *Manager) LoadKlines(runID, symbol string, klines []Kline) error {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	runner, exists := m.runners[runID]
-	if !exists {
-		return fmt.Errorf("backtest %s not found", runID)
-	}
-
-	runner.LoadKlines(symbol, klines)
-	return nil
-}

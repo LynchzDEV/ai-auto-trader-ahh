@@ -52,16 +52,6 @@ func (s *TradeStore) InitTables() error {
 	return err
 }
 
-// Save saves a trade to the database
-func (s *TradeStore) Save(trade *Trade) error {
-	_, err := db.Exec(`
-		INSERT OR REPLACE INTO trades (id, trader_id, symbol, side, price, quantity, quote_qty, realized_pnl, commission, timestamp, order_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, trade.ID, trade.TraderID, trade.Symbol, trade.Side, trade.Price, trade.Quantity,
-		trade.QuoteQty, trade.RealizedPnL, trade.Commission, trade.Timestamp, trade.OrderID)
-	return err
-}
-
 // SaveBatch saves multiple trades efficiently
 func (s *TradeStore) SaveBatch(trades []*Trade) error {
 	tx, err := db.Begin()
@@ -155,15 +145,6 @@ func (s *TradeStore) GetLastTradeTime(traderID string) (int64, error) {
 	}
 
 	return t.UnixMilli(), nil
-}
-
-// GetTotalPnL returns the total realized PnL for a trader
-func (s *TradeStore) GetTotalPnL(traderID string) (float64, error) {
-	var pnl float64
-	err := db.QueryRow(`
-		SELECT COALESCE(SUM(realized_pnl), 0) FROM trades WHERE trader_id = ?
-	`, traderID).Scan(&pnl)
-	return pnl, err
 }
 
 // GetTradeStats returns trade statistics for a trader

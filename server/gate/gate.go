@@ -107,22 +107,6 @@ func (b *Budget) Drain() []CostEvent {
 	return out
 }
 
-// Calls is the number of non-cached model calls recorded.
-func (b *Budget) Calls() int {
-	if b == nil {
-		return 0
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	n := 0
-	for _, ev := range b.events {
-		if ev.Called && !ev.Cached {
-			n++
-		}
-	}
-	return n
-}
-
 func (b *Budget) roll(now time.Time) {
 	day := now.UTC().Format("2006-01-02")
 	if b.day != day {
@@ -160,33 +144,6 @@ func (c *Cache) Set(key, val string) {
 		c.m = map[string]string{}
 	}
 	c.m[key] = val
-}
-
-// Entries returns a copy of the cache.
-func (c *Cache) Entries() map[string]string {
-	if c == nil {
-		return nil
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	out := make(map[string]string, len(c.m))
-	for k, v := range c.m {
-		out[k] = v
-	}
-	return out
-}
-
-// Load replaces the cache contents.
-func (c *Cache) Load(m map[string]string) {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.m = make(map[string]string, len(m))
-	for k, v := range m {
-		c.m[k] = v
-	}
 }
 
 // Meta describes how a decision was produced.
