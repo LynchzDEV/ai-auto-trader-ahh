@@ -1,0 +1,2 @@
+{"levels": "fine", "n_min": 30, "win_skip": 0.30, "r_skip": -0.15, "r_take": 0.15, "window_days": 60, "live_bad_r": -0.3, "live_min": 3,
+ "_doc": "Picked on IN-SAMPLE Apr-Jun 2026 only (research/overhaul/router/bt_router.py, ret/dd score). BACKTEST only, not live. See research/ATTEMPTS.md 'Signal router'."}
