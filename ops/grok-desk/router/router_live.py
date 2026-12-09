@@ -4,7 +4,7 @@ Inputs (read-only): livec-twin requests/latest.json (5m scans of the same top-20
 live-c/snapshot.json (the REAL desk's own last scans, positions, trades; pulled by live-c/serve_snapshot.py),
 livec-aiveto/state/ai_veto.jsonl (every new entry incl. mirror legs + the AI veto verdict), livec-twin ledger (paper outcomes).
 Outputs: state/decisions.jsonl, state/outcomes.jsonl, state/view.json (pushed to the dashboard by cf-worker/pusher.py)."""
-import datetime, json, os, sqlite3, sys, time, traceback
+import datetime, json, os, re, sqlite3, sys, time, traceback
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import router_core as rc, router_feed as rf, history_load
 G = "/home/box/ahh-ops/grok-desk"; ST = os.path.join(HERE, "state")
@@ -56,6 +56,8 @@ def scan_twin():
     if bar and bar not in M["bars_seen"]:
         M["bars_seen"] = (M["bars_seen"] + [bar])[-50:]
         M["counts"]["coins_checked"] += len(rows)
+        M.setdefault("coins_by_bar", {})[str(bar)] = len(rows)
+        M["coins_by_bar"] = {k: v for k, v in M["coins_by_bar"].items() if int(k) >= int(time.time() * 1000) - 3 * 86400000}
         b7 = rf.btc7()
         for r in rows:
             sg = r.get("signal")
@@ -69,7 +71,13 @@ def scan_twin():
     for r in rows:
         lw, uw, vr = r.get("lower_wick_atr") or 0, r.get("upper_wick_atr") or 0, r.get("vol_ratio") or 0
         sig = r.get("signal")
-        coins.append(dict(symbol=r["symbol"], wick=round(max(lw, uw), 2), vr=round(vr, 2), atrp=r.get("atr_pct"), rsi=r.get("rsi"),
+        rsi = r.get("rsi"); cpos = r.get("close_pos")
+        short_c = dict(side="short (upper wick)", wick=uw, rsi_ok=(rsi is not None and rsi >= 60), close_ok=(cpos is not None and cpos <= 0.5))
+        long_c = dict(side="long (lower wick)", wick=lw, rsi_ok=(rsi is not None and rsi <= 40), close_ok=(cpos is not None and cpos >= 0.5))
+        c = short_c if uw >= lw else long_c
+        close_pct = min(uw / 2.5, vr / 10, 1.0) if c is short_c else min(lw / 2.5, vr / 10, 1.0)
+        coins.append(dict(symbol=r["symbol"], wick=round(max(lw, uw), 2), lower_wick=round(lw, 2), upper_wick=round(uw, 2), vr=round(vr, 2), atrp=r.get("atr_pct"),
+                          rsi=rsi, close_pos=cpos, lean=c["side"], rsi_ok=c["rsi_ok"], close_ok=c["close_ok"], closeness=round(close_pct, 3),
                           status=("signal " + sig.lower()) if sig in ("LONG", "SHORT") else "checked, no setup yet",
                           closest=f"wick {max(lw, uw):.1f}/2.5 ATR, vol {vr:.1f}/10x"))
     return dict(bar_close_ms=bar, bar_at=ict(bar) if bar else None, coins=coins, scanned_at=tf.get("scanned_at"))
@@ -135,15 +143,109 @@ def hist_table(now):
             rows.append(dict(pattern=f"{side} wick {wk} ATR", n=st["n"], win=st["win"], avgR=st["avgR"], live_n=st["live_n"], live_avgR=st["live_avgR"]))
     return rows
 
+WICK_MID = {"2-2.5": 2.2, "2.5-3": 2.7, "3-4": 3.5, "4-6": 5.0, "6+": 7.0}
+LEVEL_NAME = {("side", "wick", "vol", "atr", "btc"): "side + wick + volume + volatility + BTC", ("side", "wick", "vol", "btc"): "side + wick + volume + BTC",
+              ("side", "move24", "btc"): "side + 24h move + BTC", ("side", "wick"): "side + wick", ("side", "btc"): "side + BTC"}
+
+def bucket_verdict(st):
+    if st["n"] < P["n_min"]:
+        return "split", f"only {st['n']} past setups (need {P['n_min']})"
+    live_bad = st["live_n"] >= P["live_min"] and st["live_avgR"] is not None and st["live_avgR"] <= P["live_bad_r"]
+    if st["win"] < P["win_skip"] and st["avgR"] <= P["r_skip"]:
+        return "sharp skip", f"win {st['win']:.0%} and avg {st['avgR']:+.2f}R"
+    if live_bad and st["avgR"] < P["r_take"]:
+        return "sharp skip", "paper/real results bad"
+    if st["avgR"] >= P["r_take"] and not live_bad:
+        return "sharp take", f"avg {st['avgR']:+.2f}R"
+    return "split", "borderline"
+
+def buckets_table(now):
+    out = []
+    for lv in rc.LEVELS[P.get("levels", "fine")]:
+        for k in sorted(H.idx):
+            parts = k.split("|")
+            if [x.split("=")[0] for x in parts] != list(lv): continue
+            bk = dict(x.split("=", 1) for x in parts)
+            if "?" in bk.values(): continue
+            st = H.stats(bk, lv, now, P.get("window_days"))
+            if st["n"] == 0: continue
+            v, why = bucket_verdict(st)
+            lab = {"wick": "wick", "vol": "vol", "atr": "volatility", "btc": "", "move24": "24h"}
+            name = ", ".join((f"{lab[f]} {bk[f]}".strip() + (" ATR" if f == "wick" else "")) for f in lv if f != "side")
+            out.append(dict(level=",".join(lv), level_name=LEVEL_NAME.get(tuple(lv), ",".join(lv)), side=bk.get("side"), pattern=name,
+                            traded=not (bk.get("wick") == "2-2.5"), n=st["n"], win=st["win"], avgR=st["avgR"], live_n=st["live_n"], live_avgR=st["live_avgR"],
+                            verdict=v, why=why))
+    return out
+
+def ict_day_start(now):
+    d = datetime.datetime.fromtimestamp(now / 1000, ICT).replace(hour=0, minute=0, second=0, microsecond=0)
+    return int(d.timestamp() * 1000)
+
+def twin_open():
+    try:
+        c = sqlite3.connect(f"file:{TW_DB}?mode=ro", uri=True, timeout=2)
+        r = [(s, json.loads(p).get("side")) for s, p in c.execute("select symbol,payload from positions")]; c.close(); return r
+    except Exception:
+        return []
+
+def twin_result(d, opens):
+    o = d.get("outcome") or {}
+    t = o.get("paper") or o.get("real")
+    if t: return t["result"], t["R"], ("twin" if o.get("paper") else "real")
+    for s, side in opens:
+        if s == d["symbol"] and side == d["side"]: return "open", None, "twin"
+    return None, None, None
+
+TW_LOG = f"{G}/livec-twin/logs/desk.log"
+RE_SCAN = re.compile(r"^(\d{4}/\d\d/\d\d) (\d\d:\d\d:\d\d) rules\[5m\]: bar \S+ scanned (\d+) symbols, (\d+) signals")
+
+def twin_scans_since(d0):
+    """5m scans the twin (= live-c's scans) logged since d0 (ms). Box log stamps are UTC."""
+    scans = coins = 0; seen = set()
+    try:
+        for l in open(TW_LOG, errors="replace"):
+            m = RE_SCAN.match(l)
+            if not m: continue
+            t = int(datetime.datetime.strptime(m[1] + " " + m[2], "%Y/%m/%d %H:%M:%S").replace(tzinfo=datetime.timezone.utc).timestamp() * 1000)
+            key = l.split("bar ")[1].split(" ")[0]
+            if t < d0 or key in seen: continue
+            seen.add(key); scans += 1; coins += int(m[3])
+    except Exception:
+        return None
+    return scans, coins
+
+def counters_today(now):
+    d0 = ict_day_start(now)
+    ts = twin_scans_since(d0)
+    bars = [b for b in M["bars_seen"] if b >= d0]
+    coins = M.get("coins_by_bar", {})
+    sig = [d for d in DECS if d["ts_ms"] >= d0]
+    skipped = [d for d in sig if d["verdict"] == "SKIP"]
+    opens = twin_open(); sk = []
+    for d in skipped:
+        res, R, src = twin_result(d, opens)
+        sk.append(dict(symbol=d["symbol"], side=d["side"], result=res or "not traded on twin", R=R))
+    rs = [x["R"] for x in sk if x["R"] is not None]
+    return dict(day=datetime.datetime.fromtimestamp(now / 1000, ICT).strftime("%b %d"), scans_today=ts[0] if ts else len(bars),
+                coins_checked=ts[1] if ts else (sum(coins.get(str(b), 0) for b in bars) or M["counts"]["coins_checked"]),
+                signals=len(sig), taken=sum(1 for d in sig if d["verdict"] == "TAKE"), skipped=len(skipped),
+                sharp=sum(1 for d in sig if d["mode"] == "sharp"), split=sum(1 for d in sig if d["mode"] == "split"),
+                skipped_twin=sk, skipped_twin_closed=len(rs), skipped_twin_sumR=round(sum(rs), 2) if rs else None,
+                skipped_twin_wins=sum(1 for r in rs if r > 0))
+
 def view(tw):
     now = int(time.time() * 1000); lc = jload(LIVEC) or {}; stt = lc.get("status") or {}
     real_scans = stt.get("last_scans") or []
+    opens = twin_open()
+    for d in DECS[-60:]:
+        res, R, src = twin_result(d, opens)
+        d["twin_status"] = dict(result=res, R=R, source=src) if res else None
     v = dict(generated_ms=now, mode="SHADOW: logs only, never blocks a real or paper trade", params={k: P[k] for k in ("n_min", "win_skip", "r_skip", "window_days", "levels")},
              counts=M["counts"], started_ms=M["started_ms"], history=dict(backtest=N_BT, live=N_LIVE + sum(1 for d in DECS for _ in (d.get("outcome") or {}))),
              twin=tw, real=dict(label="REAL MONEY: live-c", last_scan_at=stt.get("last_scan_at"), checked=[dict(symbol=s.get("symbol"), leg=s.get("leg"),
                   result=("checked, no setup yet" if s.get("result") == "no signal" else s.get("result"))) for s in real_scans[-20:]],
                   positions=[dict(symbol=p.get("symbol"), side=p.get("side")) for p in lc.get("positions") or []], env=stt.get("binance_env")),
-             hist=hist_table(now), decisions=[{**{k: d.get(k) for k in ("ts_ms", "at", "symbol", "side", "leg", "verdict", "mode", "match", "n", "win", "avgR", "why", "line", "ai", "outcome", "src")}, "wick": (d.get("features") or {}).get("wick")} for d in DECS[-40:]],
+             hist=hist_table(now), buckets=buckets_table(now), today=counters_today(now), decisions=[{**{k: d.get(k) for k in ("ts_ms", "at", "symbol", "side", "leg", "verdict", "mode", "match", "n", "win", "avgR", "why", "line", "ai", "outcome", "src")}, "wick": (d.get("features") or {}).get("wick"), "twin_status": d.get("twin_status")} for d in DECS[-40:]],
              trial=dict(id="livec-router", label="Paper trial: real desk + signal filter"))
     jdump(VIEW, v)
 
