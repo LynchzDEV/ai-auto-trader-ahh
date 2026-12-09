@@ -86,6 +86,12 @@ func OpenStore(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
+	// Readers (UI, guardian backups, live-c push_mirror) share this file: wait for their
+	// short read locks instead of failing at once with SQLITE_BUSY.
+	if _, err := db.Exec(`PRAGMA busy_timeout = 15000`); err != nil {
+		db.Close()
+		return nil, err
+	}
 	s := &Store{db: db, path: path}
 	if err := s.migrate(); err != nil {
 		db.Close()
@@ -234,7 +240,15 @@ func (s *Store) Save(b *Broker, state SessionState) error {
 	if _, err := tx.Exec(`INSERT INTO session_state (id, payload) VALUES (1, ?)`, string(raw)); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		// A failed COMMIT (e.g. SQLITE_BUSY) can leave SQLite's transaction open while
+		// database/sql treats the Tx as finished, so every later Begin fails with
+		// "cannot start a transaction within a transaction". Roll back on the single
+		// pooled connection so the next Save starts clean.
+		_, _ = s.db.Exec(`ROLLBACK`)
+		return err
+	}
+	return nil
 }
 
 // Load reads the ledger. ok is false when no account has been saved yet.

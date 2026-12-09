@@ -45,7 +45,6 @@ type Engine struct {
 	// Decision Engine (NOFX-style XML parsing with CoT)
 	mcpClient      mcp.AIClient
 	decisionEngine *decision.Engine
-	callCount      int       // Number of AI calls made
 	startTime      time.Time // Engine start time
 
 	running bool
@@ -53,10 +52,9 @@ type Engine struct {
 	mu      sync.RWMutex
 
 	// State
-	lastDecisions    map[string]*ai.TradingDecision
-	lastFullDecision *decision.FullDecision // Latest full decision with CoT
-	positions        map[string]*exchange.Position
-	account          *exchange.AccountInfo
+	lastDecisions map[string]*ai.TradingDecision
+	positions     map[string]*exchange.Position
+	account       *exchange.AccountInfo
 
 	// Stores
 	decisionStore *store.DecisionStore
@@ -127,8 +125,8 @@ type oiCacheEntry struct {
 
 // cachedLeverage tracks the actual leverage confirmed by Binance for a symbol.
 type cachedLeverage struct {
-	value  int
-	setAt  time.Time
+	value int
+	setAt time.Time
 }
 
 // peakPnLEntry ties a peak P&L value to the specific position that produced it
@@ -2895,220 +2893,6 @@ func (e *Engine) GetPositions() []map[string]interface{} {
 // Decision Context Building
 // =============================================================================
 
-// buildDecisionContext creates a decision.Context for AI decision making
-func (e *Engine) buildDecisionContext(ctx context.Context) *decision.Context {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-
-	// Build account info
-	accountInfo := decision.AccountInfo{}
-	if e.account != nil {
-		accountInfo = decision.AccountInfo{
-			TotalEquity:      e.account.TotalMarginBalance,
-			AvailableBalance: e.account.AvailableBalance,
-			UnrealizedPnL:    e.account.TotalUnrealizedProfit,
-			TotalPnL:         e.account.TotalUnrealizedProfit,
-			PositionCount:    len(e.positions),
-		}
-		if e.account.TotalMarginBalance > 0 {
-			accountInfo.MarginUsedPct = (e.account.TotalMarginBalance - e.account.AvailableBalance) / e.account.TotalMarginBalance * 100
-		}
-	}
-
-	// Build position info
-	positions := make([]decision.PositionInfo, 0)
-	for _, pos := range e.positions {
-		if pos.PositionAmt == 0 {
-			continue
-		}
-
-		side := "long"
-		if pos.PositionAmt < 0 {
-			side = "short"
-		}
-
-		var pnlPct float64
-		if pos.EntryPrice > 0 {
-			if pos.PositionAmt > 0 {
-				pnlPct = ((pos.MarkPrice - pos.EntryPrice) / pos.EntryPrice) * 100
-			} else {
-				pnlPct = ((pos.EntryPrice - pos.MarkPrice) / pos.EntryPrice) * 100
-			}
-		}
-
-		positions = append(positions, decision.PositionInfo{
-			Symbol:           pos.Symbol,
-			Side:             side,
-			EntryPrice:       pos.EntryPrice,
-			MarkPrice:        pos.MarkPrice,
-			Quantity:         pos.PositionAmt,
-			Leverage:         pos.Leverage,
-			UnrealizedPnL:    pos.UnrealizedProfit,
-			UnrealizedPnLPct: pnlPct,
-			PeakPnLPct:       e.GetPeakPnL(pos.Symbol, side),
-		})
-	}
-
-	// Build candidate coins
-	candidateCoins := make([]decision.CandidateCoin, 0)
-	for _, symbol := range e.getTradingPairs() {
-		candidateCoins = append(candidateCoins, decision.CandidateCoin{
-			Symbol:  symbol,
-			Sources: []string{"strategy"},
-		})
-	}
-
-	// Get leverage limits from strategy
-	btcEthLeverage := 10
-	altcoinLeverage := 20
-	btcEthPosRatio := 5.0
-	altcoinPosRatio := 1.0
-
-	if e.strategy != nil {
-		if e.strategy.Config.RiskControl.BTCETHMaxLeverage > 0 {
-			btcEthLeverage = e.strategy.Config.RiskControl.BTCETHMaxLeverage
-		}
-		if e.strategy.Config.RiskControl.AltcoinMaxLeverage > 0 {
-			altcoinLeverage = e.strategy.Config.RiskControl.AltcoinMaxLeverage
-		}
-		if e.strategy.Config.RiskControl.BTCETHMaxPositionValueRatio > 0 {
-			btcEthPosRatio = e.strategy.Config.RiskControl.BTCETHMaxPositionValueRatio
-		}
-		if e.strategy.Config.RiskControl.AltcoinMaxPositionValueRatio > 0 {
-			altcoinPosRatio = e.strategy.Config.RiskControl.AltcoinMaxPositionValueRatio
-		}
-	}
-
-	// Get noise zone config from strategy
-	noiseZoneLower := -1.5 // default
-	noiseZoneUpper := 1.5  // default
-	if e.strategy != nil {
-		rc := e.strategy.Config.RiskControl
-		if rc.NoiseZoneLowerBound != 0 {
-			noiseZoneLower = rc.NoiseZoneLowerBound
-		}
-		if rc.NoiseZoneUpperBound != 0 {
-			noiseZoneUpper = rc.NoiseZoneUpperBound
-		}
-	}
-
-	// Fetch market intelligence (uses caching, won't hit APIs on every call)
-	// Only fetch if enabled in strategy settings
-	var intelFormatted string
-	if e.intelProvider != nil && e.strategy != nil && e.strategy.Config.EnableMarketIntel {
-		// Get trading symbols for intel fetching
-		symbols := e.getTradingPairs()
-
-		// Fetch intel with timeout
-		intelCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-
-		marketIntel, err := e.intelProvider.GetMarketIntel(intelCtx, symbols)
-		if err != nil {
-			log.Printf("[Intel] Failed to fetch market intelligence: %v", err)
-		} else if marketIntel != nil {
-			intelFormatted = intel.FormatForAI(marketIntel, symbols, 5)
-		}
-	}
-
-	return &decision.Context{
-		CurrentTime:          time.Now().Format(time.RFC3339),
-		RuntimeMinutes:       int(time.Since(e.startTime).Minutes()),
-		CallCount:            e.callCount,
-		Account:              accountInfo,
-		Positions:            positions,
-		CandidateCoins:       candidateCoins,
-		BTCETHLeverage:       btcEthLeverage,
-		AltcoinLeverage:      altcoinLeverage,
-		BTCETHPosRatio:       btcEthPosRatio,
-		AltcoinPosRatio:      altcoinPosRatio,
-		NoiseZoneLowerBound:  noiseZoneLower,
-		NoiseZoneUpperBound:  noiseZoneUpper,
-		MarketIntelFormatted: intelFormatted,
-	}
-}
-
-// decisionToTradingDecision converts a decision.Decision to ai.TradingDecision for compatibility
-func decisionToTradingDecision(d *decision.Decision) *ai.TradingDecision {
-	// Map action types
-	action := d.Action
-	switch d.Action {
-	case decision.ActionOpenLong:
-		action = "BUY"
-	case decision.ActionOpenShort:
-		action = "SELL"
-	case decision.ActionCloseLong, decision.ActionCloseShort:
-		action = "CLOSE"
-	case decision.ActionHold, decision.ActionWait:
-		action = "HOLD"
-	}
-
-	return &ai.TradingDecision{
-		Action:     action,
-		Symbol:     d.Symbol,
-		Confidence: float64(d.Confidence),
-		Reasoning:  d.Reasoning,
-		StopLoss:   d.StopLoss,
-		TakeProfit: d.TakeProfit,
-	}
-}
-
-// makeDecisionWithEngine uses the decision engine to make trading decisions
-func (e *Engine) makeDecisionWithEngine(ctx context.Context) (*decision.FullDecision, error) {
-	// Build context for decision making
-	decisionCtx := e.buildDecisionContext(ctx)
-
-	// Increment call count
-	e.mu.Lock()
-	e.callCount++
-	e.mu.Unlock()
-
-	// Make decision using the engine
-	fullDecision, err := e.decisionEngine.MakeDecisionWithRetry(decisionCtx, 3)
-	if err != nil {
-		return nil, fmt.Errorf("decision engine failed: %w", err)
-	}
-
-	// Store the full decision
-	e.mu.Lock()
-	e.lastFullDecision = fullDecision
-	e.mu.Unlock()
-
-	return fullDecision, nil
-}
-
-// GetLastCoT returns the chain of thought from the last decision
-func (e *Engine) GetLastCoT() string {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-
-	if e.lastFullDecision != nil {
-		return e.lastFullDecision.CoTTrace
-	}
-	return ""
-}
-
-// GetDecisionEngineStatus returns status information about the decision engine
-func (e *Engine) GetDecisionEngineStatus() map[string]interface{} {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-
-	status := map[string]interface{}{
-		"call_count":      e.callCount,
-		"runtime_minutes": int(time.Since(e.startTime).Minutes()),
-		"has_mcp_client":  e.mcpClient != nil,
-	}
-
-	if e.lastFullDecision != nil {
-		status["last_decision_time"] = e.lastFullDecision.Timestamp
-		status["last_ai_duration_ms"] = e.lastFullDecision.AIRequestDurationMs
-		status["last_cot_length"] = len(e.lastFullDecision.CoTTrace)
-		status["last_decision_count"] = len(e.lastFullDecision.Decisions)
-	}
-
-	return status
-}
-
 // =============================================================================
 // Helper Functions
 // =============================================================================
@@ -4008,18 +3792,6 @@ func (e *Engine) cancelBracketOrders(ctx context.Context, symbol string, closedB
 				e.name, symbol)
 		}
 	}
-}
-
-// GetBracketOrders returns the current bracket orders for all symbols
-func (e *Engine) GetBracketOrders() map[string]*BracketOrderIDs {
-	e.bracketOrdersMutex.RLock()
-	defer e.bracketOrdersMutex.RUnlock()
-
-	result := make(map[string]*BracketOrderIDs)
-	for k, v := range e.bracketOrders {
-		result[k] = v
-	}
-	return result
 }
 
 // =============================================================================

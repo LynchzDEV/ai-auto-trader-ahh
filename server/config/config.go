@@ -82,13 +82,6 @@ func Load() *Config {
 	return cfg
 }
 
-func Get() *Config {
-	if cfg == nil {
-		Load()
-	}
-	return cfg
-}
-
 func getEnv(key, defaultVal string) string {
 	if val := os.Getenv(key); val != "" {
 		return val

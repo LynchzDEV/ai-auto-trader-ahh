@@ -1,18 +1,56 @@
 {
- "name": "grok-desk5",
- "title": "Desk 5: pump fade (r8, frequent)",
- "summary": "Shorts the top gainers: on the hot top-10 coins up >= 15% in 24h, after RSI(15m) reached >= 75, short when a bearish 15m bar closes in its lower third. Stop 3 ATR, target 3R, max hold 12h. Frequent (~9 trades/day in backtest) but only about break-even: Apr-Jun 0.00R, Jul-Nov +0.03R per trade after 0.24% RT + funding. Experimental.",
- "paper_only": true,
- "initial_equity": 1000,
- "port": 8092,
- "universe": {"rank": "hot", "top_n": 10},
- "strategy": {"kind": "pump_fade", "params": {"p": 0.15, "rsi": 75, "uw": 0, "ksl": 3, "rr": 3, "hold_mins": 720, "min_bars": 220}},
- "rules": {"name": "r8_pump_fade_v1", "legs": [{"name": "pump_fade_15m (24h >=+15%, RSI>=75 then bearish close; short, stop 3 ATR, 3R, 12h)"}]},
- "risk_pct": 2.0,
- "max_positions": 6,
- "max_notional_x": 5,
- "max_leverage": 20,
- "daily_loss_halt_pct": 20,
- "kill_drawdown_pct": 60,
- "stale_secs": 330
+  "name": "grok-desk5",
+  "title": "Pump Fade",
+  "summary": "Shorts the top gainers: on the hot top-10 coins up >= 15% in 24h, after RSI(15m) reached >= 75, short when a bearish 15m bar closes in its lower third. Stop 3 ATR, target 3R, max hold 12h. Frequent (~9 trades/day in backtest) but only about break-even: Apr-Jun 0.00R, Jul-Nov +0.03R per trade after 0.24% RT + funding. Experimental.",
+  "paper_only": true,
+  "initial_equity": 150,
+  "port": 8092,
+  "universe": {
+    "rank": "hot",
+    "top_n": 10
+  },
+  "strategy": {
+    "kind": "pump_fade",
+    "params": {
+      "p": 0.15,
+      "rsi": 75,
+      "uw": 0,
+      "ksl": 3,
+      "rr": 3,
+      "hold_mins": 720,
+      "min_bars": 220
+    }
+  },
+  "rules": {
+    "name": "r8_pump_fade_v1",
+    "legs": [
+      {
+        "name": "pump_fade_15m (24h >=+15%, RSI>=75 then bearish close; short, stop 3 ATR, 3R, 12h)"
+      }
+    ]
+  },
+  "risk_pct": 2.0,
+  "max_positions": 6,
+  "max_notional_x": 5,
+  "max_leverage": 20,
+  "daily_loss_halt_pct": 20,
+  "kill_drawdown_pct": 60,
+  "stale_secs": 330,
+  "meta_score": {},
+  "kcache": true,
+  "realism": {
+    "enabled": true,
+    "taker_fee_bps": 5,
+    "maker_fee_bps": 2,
+    "entry_slip_bps": 0,
+    "stop_slip_bps": 25,
+    "exit_slip_bps": 5,
+    "tp_through_bps": 2,
+    "exchange_rules": true,
+    "capital_cap_usdt": 150,
+    "free_margin_pct": 15,
+    "max_leverage": 10,
+    "min_notional_buffer": 1.02,
+    "since": "2026-12-08 19:37 ICT"
+  }
 }

@@ -1,0 +1,13 @@
+{
+ "results": [
+  {
+   "at": "2026-12-09T16:34:17Z",
+   "request_id": "rulesroll-20261209T1634Z",
+   "symbol": "AUSDT",
+   "action": "LONG",
+   "outcome": "rejected",
+   "reason": "rules: kill switch is on"
+  }
+ ],
+ "updated_at": "2026-12-09T16:34:17Z"
+}

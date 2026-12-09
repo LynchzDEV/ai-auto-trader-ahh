@@ -3,7 +3,7 @@
   "strategy_file": "palm-strategy.json",
   "db_path": "state/paper-hf.db",
   "kill_file": "state/KILL",
-  "initial_equity": 1000,
+  "initial_equity": 150,
   "fee_bps": 4,
   "slippage_bps": 8,
   "cycle_minutes": 5,
@@ -64,7 +64,7 @@
   },
   "rules": {
     "enabled": true,
-    "name": "wick_v3_aggr_3pct",
+    "name": "wick_v4_aggr_3pct_at22",
     "risk_pct": 3.0,
     "max_margin_pct": 15,
     "min_bars": 220,
@@ -97,7 +97,7 @@
         "hold_mins": 240,
         "interval": "15m",
         "risk_pct": 3.0,
-        "top_n": 20
+        "top_n": 10
       },
       {
         "name": "A_wick_fade_1h",
@@ -113,7 +113,7 @@
         "interval": "1h",
         "risk_pct": 2.0,
         "min_bars": 100,
-        "top_n": 18
+        "top_n": 10
       }
     ],
     "max_open": {
@@ -124,6 +124,28 @@
       "15m": 330,
       "1h": 600
     },
-    "scan_at_close": true
+    "scan_at_close": true,
+    "btc_trend_size": {
+      "enabled": true,
+      "side": "short",
+      "lookback_days": 7,
+      "up": 1.5,
+      "down": 0.5
+    }
+  },
+  "realism": {
+    "enabled": true,
+    "taker_fee_bps": 5,
+    "maker_fee_bps": 2,
+    "entry_slip_bps": 0,
+    "stop_slip_bps": 25,
+    "exit_slip_bps": 5,
+    "tp_through_bps": 2,
+    "exchange_rules": true,
+    "capital_cap_usdt": 150,
+    "free_margin_pct": 15,
+    "max_leverage": 10,
+    "min_notional_buffer": 1.02,
+    "since": "2026-12-08 19:37 ICT"
   }
 }

@@ -103,11 +103,6 @@ func NewDataProvider(binance *exchange.BinanceClient) *DataProvider {
 	}
 }
 
-// GetMarketData fetches and analyzes market data for a symbol (default config)
-func (d *DataProvider) GetMarketData(ctx context.Context, symbol string) (*MarketData, error) {
-	return d.GetMarketDataWithConfig(ctx, symbol, "5m", 100)
-}
-
 // GetMarketDataWithConfig fetches market data with custom timeframe and count
 func (d *DataProvider) GetMarketDataWithConfig(ctx context.Context, symbol, timeframe string, count int) (*MarketData, error) {
 	// Get klines

@@ -1,0 +1,117 @@
+{
+  "name": "grok-desk7",
+  "title": "Minute Wick + Long Wick",
+  "engine": "roll",
+  "summary": "Desk 6's two minute-scan wick-fade legs (W15, W60) plus leg B: the main desk's long lower-wick buy, judged only at the 15m close, hot top-10, lower wick >= 1.5 ATR on >= 2x volume, RSI <= 40, close in upper half; stop 3 ATR, no target, trailing stop after +1R at 0.7R, 4h max hold. Risk 2.5%, up to 6 positions. Backtest (NOT live; 1m Binance data, 0.24% round trip + funding, picked Apr-Jun, checked Jul-Nov): leg B alone IS +0.142R/trade, OOS +0.135R (0.8/day), 96% of 45 neighbouring settings positive OOS; desk6+B at 2.5% risk: IS +375% (max DD 41%) vs desk6 +283% (40%); OOS +963% (47%) vs +641% (45%); 61/61 rolling starts doubled, 75th percentile 48 days vs 63.",
+  "paper_only": true,
+  "initial_equity": 150,
+  "port": 8094,
+  "universe": {
+    "rank": "hot",
+    "top_n": 20
+  },
+  "strategy": {
+    "kind": "wick",
+    "params": {
+      "w": 3,
+      "v": 6,
+      "r": 10,
+      "side": "both",
+      "ksl": 3,
+      "rr": 2,
+      "hold_mins": 480,
+      "min_bars": 120
+    }
+  },
+  "roll": {
+    "rerank_mins": 5,
+    "scan_top_n": 20,
+    "max_late_s": 25,
+    "entries_on_gate": false,
+    "threads": 6,
+    "legs": [
+      {
+        "name": "W15",
+        "bar_mins": 15,
+        "min_bars": 120,
+        "params": {
+          "w": 3,
+          "v": 6,
+          "r": 10,
+          "side": "both",
+          "ksl": 3,
+          "rr": 2,
+          "hold_mins": 480
+        }
+      },
+      {
+        "name": "W60",
+        "bar_mins": 60,
+        "min_bars": 100,
+        "params": {
+          "w": 2.5,
+          "v": 4,
+          "r": 10,
+          "side": "both",
+          "ksl": 3,
+          "rr": 2,
+          "hold_mins": 480
+        }
+      },
+      {
+        "name": "B",
+        "bar_mins": 15,
+        "min_bars": 120,
+        "aligned": true,
+        "top_n": 10,
+        "params": {
+          "w": 1.5,
+          "v": 2,
+          "r": 10,
+          "side": "long",
+          "ksl": 3,
+          "rr": 0,
+          "ta": 1,
+          "tb": 0.7,
+          "hold_mins": 240
+        }
+      }
+    ]
+  },
+  "rules": {
+    "name": "at1_desk6_plus_longwick_B",
+    "legs": [
+      {
+        "name": "W15 rolling 15m wick fade every minute (w3 v6 r10, 3 ATR stop, 2R, 8h)"
+      },
+      {
+        "name": "W60 rolling 1h wick fade every minute (w2.5 v4 r10, 3 ATR stop, 2R, 8h)"
+      },
+      {
+        "name": "B long lower-wick buy at 15m close, top 10 (w1.5 v2 r10, 3 ATR stop, trail 1R/0.7R, 4h)"
+      }
+    ]
+  },
+  "risk_pct": 2.5,
+  "max_positions": 6,
+  "max_notional_x": 5,
+  "max_leverage": 20,
+  "daily_loss_halt_pct": 20,
+  "kill_drawdown_pct": 60,
+  "stale_secs": 330,
+  "realism": {
+    "enabled": true,
+    "taker_fee_bps": 5,
+    "maker_fee_bps": 2,
+    "entry_slip_bps": 0,
+    "stop_slip_bps": 25,
+    "exit_slip_bps": 5,
+    "tp_through_bps": 2,
+    "exchange_rules": true,
+    "capital_cap_usdt": 150,
+    "free_margin_pct": 15,
+    "max_leverage": 10,
+    "min_notional_buffer": 1.02,
+    "since": "2026-12-08 19:37 ICT"
+  }
+}

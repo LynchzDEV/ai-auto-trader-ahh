@@ -13,13 +13,16 @@ case "$1" in
       loop ui-$id $lg $D/ui-bin/grokdesk-ui serve --config $D/$cfg --addr 127.0.0.1:$port --static $D/ui-static &
     done < <(python3 -c 'import json;[print(d["id"],d["port"],d["config"]) for d in json.load(open("'$W'/desks.json"))["desks"] if not d.get("self_served")]')
     loop pusher $W/logs/pusher.log python3 $W/pusher.py &
+    # live-c snapshot: SSH-pulled from the Vultr runner, served on 127.0.0.1:8100 for the pusher only
+    mkdir -p $D/live-c
+    loop live-c $W/logs/ui-live-c.log python3 $D/live-c/serve_snapshot.py &
     wait ;;
   start)
     pgrep -f "cf-worker/run.sh supervise" >/dev/null && { echo already running; exit 0; }
     mkdir -p $W/logs
     nohup setsid $W/run.sh supervise >>$W/logs/supervise.log 2>&1 &
     echo started ;;
-  stop) pkill -f "cf-worker/run.sh supervise"; pkill -f "ui-bin/grokdesk-ui serve"; pkill -f "cf-worker/pusher.py"; echo stopped ;;
-  status) pgrep -af "cf-worker/run.sh supervise|ui-bin/grokdesk-ui serve|cf-worker/pusher.py" || echo "not running" ;;
+  stop) pkill -f "cf-worker/run.sh supervise"; pkill -f "ui-bin/grokdesk-ui serve"; pkill -f "cf-worker/pusher.py"; pkill -f "live-c/serve_snapshot.py"; echo stopped ;;
+  status) pgrep -af "cf-worker/run.sh supervise|ui-bin/grokdesk-ui serve|cf-worker/pusher.py|live-c/serve_snapshot.py" || echo "not running" ;;
   *) echo "usage: $0 start|stop|status"; exit 2 ;;
 esac

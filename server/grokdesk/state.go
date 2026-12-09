@@ -27,6 +27,9 @@ type Decision struct {
 	TP         float64 `json:"tp,omitempty"`
 	Trailing   *Trail  `json:"trailing,omitempty"`
 	Reason     string  `json:"reason,omitempty"`
+	// Mirror marks an entry copied from another desk's open position (skips min_risk_reward: the
+	// remaining distance of a trade already under way is not a fresh setup).
+	Mirror bool `json:"-"`
 }
 
 // DecisionFile is decisions/latest.json.
@@ -126,6 +129,8 @@ type State struct {
 	Results      []Result            `json:"recent_results"`
 	Started      int64               `json:"started_ms"`
 	Rules        RulesState          `json:"rules"`
+	// MirrorSeen: mirrored source positions already handled (key symbol|open_ms -> attempts).
+	MirrorSeen map[string]int `json:"mirror_seen,omitempty"`
 }
 
 func (c *Config) statePath() string { return c.path("state", "state.json") }

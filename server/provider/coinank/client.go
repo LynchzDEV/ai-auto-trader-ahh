@@ -96,69 +96,6 @@ type OIData struct {
 	PriceChange24H   float64 `json:"priceChangePercent"`
 }
 
-// GetOpenInterest fetches Open Interest data for a symbol
-func (c *Client) GetOpenInterest(ctx context.Context, symbol string) (*OIData, error) {
-	// Extract base coin from symbol (e.g., BTCUSDT -> BTC)
-	baseCoin := symbol
-	if len(symbol) > 4 && symbol[len(symbol)-4:] == "USDT" {
-		baseCoin = symbol[:len(symbol)-4]
-	}
-
-	params := map[string]string{
-		"symbol": baseCoin,
-	}
-
-	resp, err := c.Get(ctx, "/api/futures/openInterest/ohlc-aggregated-history", params)
-	if err != nil {
-		return nil, err
-	}
-
-	var result Response[[]OIHistoryItem]
-	if err := json.Unmarshal(resp, &result); err != nil {
-		return nil, fmt.Errorf("parse response: %w", err)
-	}
-
-	if result.Code != 0 || len(result.Data) == 0 {
-		// Fallback to simpler endpoint
-		return c.getOISimple(ctx, baseCoin)
-	}
-
-	// Get latest data point
-	latest := result.Data[len(result.Data)-1]
-
-	// Calculate changes from historical data
-	change1H := 0.0
-	change4H := 0.0
-	change24H := 0.0
-
-	if len(result.Data) >= 2 {
-		prev := result.Data[len(result.Data)-2]
-		if prev.OpenInterest > 0 {
-			change1H = ((latest.OpenInterest - prev.OpenInterest) / prev.OpenInterest) * 100
-		}
-	}
-	if len(result.Data) >= 5 {
-		prev := result.Data[len(result.Data)-5]
-		if prev.OpenInterest > 0 {
-			change4H = ((latest.OpenInterest - prev.OpenInterest) / prev.OpenInterest) * 100
-		}
-	}
-	if len(result.Data) >= 25 {
-		prev := result.Data[len(result.Data)-25]
-		if prev.OpenInterest > 0 {
-			change24H = ((latest.OpenInterest - prev.OpenInterest) / prev.OpenInterest) * 100
-		}
-	}
-
-	return &OIData{
-		Symbol:       symbol,
-		OpenInterest: latest.OpenInterest,
-		Change1H:     change1H,
-		Change4H:     change4H,
-		Change24H:    change24H,
-	}, nil
-}
-
 // OIHistoryItem represents a single data point in OI history
 type OIHistoryItem struct {
 	Timestamp    int64   `json:"t"`
@@ -166,31 +103,6 @@ type OIHistoryItem struct {
 	High         float64 `json:"h"`
 	Low          float64 `json:"l"`
 	Close        float64 `json:"c"`
-}
-
-// getOISimple is a fallback method using a simpler API
-func (c *Client) getOISimple(ctx context.Context, baseCoin string) (*OIData, error) {
-	params := map[string]string{
-		"symbol": baseCoin,
-	}
-
-	resp, err := c.Get(ctx, "/api/futures/openInterest/aggregated-ohlc", params)
-	if err != nil {
-		return nil, err
-	}
-
-	var result Response[OIAggregated]
-	if err := json.Unmarshal(resp, &result); err != nil {
-		return nil, fmt.Errorf("parse response: %w", err)
-	}
-
-	return &OIData{
-		Symbol:       baseCoin + "USDT",
-		OpenInterest: result.Data.OpenInterest,
-		Change1H:     result.Data.Change1H,
-		Change4H:     result.Data.Change4H,
-		Change24H:    result.Data.Change24H,
-	}, nil
 }
 
 // OIAggregated represents aggregated OI data
@@ -251,49 +163,6 @@ type LiquidationData struct {
 	ShortRatio       float64 `json:"shortRatio"` // % of liquidations that were shorts
 }
 
-// GetLiquidation fetches recent liquidation data for a symbol
-func (c *Client) GetLiquidation(ctx context.Context, symbol string) (*LiquidationData, error) {
-	baseCoin := symbol
-	if len(symbol) > 4 && symbol[len(symbol)-4:] == "USDT" {
-		baseCoin = symbol[:len(symbol)-4]
-	}
-
-	params := map[string]string{
-		"symbol": baseCoin,
-	}
-
-	resp, err := c.Get(ctx, "/api/futures/liquidation/aggregated", params)
-	if err != nil {
-		return nil, err
-	}
-
-	var result Response[LiquidationAggregated]
-	if err := json.Unmarshal(resp, &result); err != nil {
-		return nil, fmt.Errorf("parse response: %w", err)
-	}
-
-	if result.Code != 0 {
-		return nil, fmt.Errorf("API error: code=%d msg=%s", result.Code, result.Msg)
-	}
-
-	total := result.Data.H24LongLiquidation + result.Data.H24ShortLiquidation
-	longRatio := 0.0
-	shortRatio := 0.0
-	if total > 0 {
-		longRatio = (result.Data.H24LongLiquidation / total) * 100
-		shortRatio = (result.Data.H24ShortLiquidation / total) * 100
-	}
-
-	return &LiquidationData{
-		Symbol:           symbol,
-		LongLiquidation:  result.Data.H24LongLiquidation,
-		ShortLiquidation: result.Data.H24ShortLiquidation,
-		TotalLiquidation: total,
-		LongRatio:        longRatio,
-		ShortRatio:       shortRatio,
-	}, nil
-}
-
 // LiquidationAggregated represents the API response for liquidation data
 type LiquidationAggregated struct {
 	H1LongLiquidation   float64 `json:"h1LongLiquidation"`
@@ -310,47 +179,6 @@ type LongShortRatioData struct {
 	LongRatio  float64 `json:"longRatio"`  // % of traders long
 	ShortRatio float64 `json:"shortRatio"` // % of traders short
 	LongShort  float64 `json:"longShort"`  // Long/Short ratio (>1 = more longs)
-}
-
-// GetLongShortRatio fetches long/short ratio for a symbol
-func (c *Client) GetLongShortRatio(ctx context.Context, symbol string) (*LongShortRatioData, error) {
-	baseCoin := symbol
-	if len(symbol) > 4 && symbol[len(symbol)-4:] == "USDT" {
-		baseCoin = symbol[:len(symbol)-4]
-	}
-
-	params := map[string]string{
-		"symbol": baseCoin,
-	}
-
-	resp, err := c.Get(ctx, "/api/futures/globalLongShortAccountRatio/chart", params)
-	if err != nil {
-		return nil, err
-	}
-
-	var result Response[[]LongShortHistoryItem]
-	if err := json.Unmarshal(resp, &result); err != nil {
-		return nil, fmt.Errorf("parse response: %w", err)
-	}
-
-	if result.Code != 0 || len(result.Data) == 0 {
-		return &LongShortRatioData{
-			Symbol:     symbol,
-			LongRatio:  50,
-			ShortRatio: 50,
-			LongShort:  1.0,
-		}, nil
-	}
-
-	// Get latest data point
-	latest := result.Data[len(result.Data)-1]
-
-	return &LongShortRatioData{
-		Symbol:     symbol,
-		LongRatio:  latest.LongRate * 100,
-		ShortRatio: latest.ShortRate * 100,
-		LongShort:  latest.LongShortRatio,
-	}, nil
 }
 
 // LongShortHistoryItem represents a data point in long/short history

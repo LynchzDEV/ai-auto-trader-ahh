@@ -154,7 +154,7 @@ func (d *Desk) pollDecisions(ctx context.Context) {
 
 func (d *Desk) preCheckEntry(dc Decision) error {
 	s := d.S.Settings
-	if d.B.Killed {
+	if d.B.Killed || killSet(d.C.KillFile) { // the kill file is honoured at once, not only at the next cycle
 		return fmt.Errorf("kill switch is on")
 	}
 	if d.B.Halted {
@@ -162,6 +162,9 @@ func (d *Desk) preCheckEntry(dc Decision) error {
 	}
 	if _, ok := d.B.Positions[dc.Symbol]; ok {
 		return fmt.Errorf("position already open on %s (CLOSE first)", dc.Symbol)
+	}
+	if set := tradableSet(); set != nil && !set[dc.Symbol] {
+		return fmt.Errorf("%s is not a TRADING USDT-M perpetual on Binance", dc.Symbol)
 	}
 	if _, ok := d.prem[dc.Symbol]; !ok {
 		return fmt.Errorf("%s is not a tradable USDT perpetual on the data source", dc.Symbol)
@@ -313,7 +316,7 @@ func (d *Desk) execEntry(ctx context.Context, p PendingEntry) {
 	}
 	if tpPct > 0 {
 		tpPct = clamp(tpPct, s.MinTPPct, d.C.Caps.MaxTPPct)
-		if s.MinRiskReward > 0 && tpPct/slPct+1e-9 < s.MinRiskReward {
+		if !dc.Mirror && s.MinRiskReward > 0 && tpPct/slPct+1e-9 < s.MinRiskReward {
 			fail("risk/reward %.2f (tp %.2f%% / sl %.2f%%) below min %.2f", tpPct/slPct, tpPct, slPct, s.MinRiskReward)
 			return
 		}
@@ -358,10 +361,48 @@ func (d *Desk) execEntry(ctx context.Context, p PendingEntry) {
 		side = "short"
 	}
 	now := time.Now().UTC()
+	if d.Live == nil && d.B.Real != nil {
+		rf, rerr := d.realEntry(dc.Symbol, side, eq, notional, mark, lev, stop, take)
+		if rerr != nil {
+			fail("paper realism (live-c would skip): %v", rerr)
+			return
+		}
+		notional, lev, stop, take = rf.Notional, rf.Lev, rf.Stop, rf.Take
+		if rf.Note != "" {
+			notes += " " + rf.Note
+		}
+	}
+	var lp *LivePlan
+	if d.Live != nil {
+		if d.M.Sources["premium"] != "binance" {
+			fail("live: mark price did not come from Binance (%s)", d.M.Sources["premium"])
+			return
+		}
+		var perr error
+		if lp, perr = d.Live.Plan(ctx, d, dc.Symbol, side, notional, eq, mark, lev, stop, take); perr != nil {
+			d.Live.logSkip(dc.Symbol, perr)
+			fail("live: %v", perr)
+			return
+		}
+		// Shadow books the live plan only: same qty/lev/stops, or nothing if Plan skipped.
+		notional, lev, stop, take, mark = lp.Notional, lp.Lev, lp.Stop, lp.Take, lp.Mark
+		if lp.Note != "" {
+			notes += " " + lp.Note
+		}
+	}
 	pos, err := d.B.Open(dc.Symbol, side, notional, mark, lev, stop, take, now.UnixMilli())
 	if err != nil {
 		fail("broker: %v", err)
 		return
+	}
+	if lp != nil {
+		if lerr := d.Live.Execute(ctx, lp); lerr != nil {
+			d.Live.fail(lerr)
+			d.logf("live entry for %s failed: %v", dc.Symbol, lerr)
+			d.closePos(dc.Symbol, mark, now.UnixMilli(), "live_entry_failed")
+			fail("live entry failed: %v", lerr)
+			return
+		}
 	}
 	m := &PosMeta{PeakPrice: pos.Entry, Confidence: conf, Reason: trunc(dc.Reason, 200), RequestID: p.RequestID,
 		OpenedAt: pos.OpenTime, LastBar: pos.OpenTime - pos.OpenTime%barMS}

@@ -1,0 +1,58 @@
+{
+  "name": "grok-desk10",
+  "title": "Cascade Short",
+  "summary": "AT-13's delayed down-cascade CONTINUATION short. Hot top-20 (re-ranked every 15m close; tradfi and stables excluded; Binance USDT-M perps only), >= 220 bars. Event at a 15m close: close dropped >= 4 ATR14 over 2 bars on >= 3x the 20-bar average quote volume. 90 minutes (6 bars) later, if the close is still below the event close: SHORT at the next 15m open; stop 3 ATR14 (clamped 0.5-8%), target 2R, max hold 24h, one position per coin, risk 3.5% (AT-32, was 2.5%), notional <= 5x equity, 3 slots. The 30-minute-delay variant is evaluated and logged (logs/casc_variant.jsonl) but never traded. Backtest (NOT live; 0.24% round trip + funding; Apr-Jun IS, Jul-Nov OOS): IS +0.51R (40 trades), OOS +0.15R (100 trades, t 1.2), ~0.65 trades/day. AT-32: wider universes (hot top-30/40/60, liquid top-20/40) and k 3.5 all lose out of sample, so hot top-20 / k 4 stays; risk 3.5% gives OOS +52% (DD 28%), bootstrap P(2x in 180d) 45% vs 25% at 2.5%, pkill 0.9%. Paper A/B to confirm live. Correlation with the other desks <= 0.19.",
+  "paper_only": true,
+  "initial_equity": 150,
+  "port": 8097,
+  "universe": {
+    "rank": "hot",
+    "top_n": 20
+  },
+  "strategy": {
+    "kind": "casc_cont",
+    "params": {
+      "k": 4,
+      "v": 3,
+      "delay": 6,
+      "variant_delay": 2,
+      "ksl": 3,
+      "rr": 2,
+      "hold_mins": 1440,
+      "min_bars": 220
+    }
+  },
+  "rules": {
+    "name": "at13_casc_cont_v2_at32",
+    "legs": [
+      {
+        "name": "casc_cont (4 ATR / 30m drop on 3x volume, short 90 min later if still below; 3 ATR stop, 2R, 24h)"
+      }
+    ]
+  },
+  "risk_pct": 3.5,
+  "max_positions": 3,
+  "max_notional_x": 5,
+  "max_leverage": 20,
+  "daily_loss_halt_pct": 20,
+  "kill_drawdown_pct": 60,
+  "stale_secs": 330,
+  "start_delay_s": 15,
+  "kcache": true,
+  "realism": {
+    "enabled": true,
+    "taker_fee_bps": 5,
+    "maker_fee_bps": 2,
+    "entry_slip_bps": 0,
+    "stop_slip_bps": 25,
+    "exit_slip_bps": 5,
+    "tp_through_bps": 2,
+    "exchange_rules": true,
+    "capital_cap_usdt": 0,
+    "free_margin_pct": 15,
+    "max_leverage": 10,
+    "min_notional_buffer": 1.02,
+    "since": "2026-12-08 19:37 ICT",
+    "_cap_note": "no capital cap: live-c mirrors this book as notional/equity shares"
+  }
+}

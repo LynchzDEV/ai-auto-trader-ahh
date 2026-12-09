@@ -34,6 +34,25 @@ type Desk struct {
 	tradesLog int
 	lastSHA   string
 	nextCycle time.Time
+
+	btcTrendC btcTrendCache
+
+	// Live is set only by cmd/grokdesk-live (real-money test runner); nil in every paper desk.
+	Live *Live
+
+	// Tradable, when set, limits the scanner to symbols the order exchange lists as TRADING
+	// (the testnet lists fewer coins than production). The top-N is filled from the next
+	// tradable coins. An error leaves the ranking unfiltered for that scan.
+	Tradable func(ctx context.Context) (map[string]bool, error)
+
+	mirrorAt time.Time
+	mbtc     mirrorBTCCache
+	// test hooks (nil in production)
+	btcBarsFn    func(ctx context.Context, limit int) ([]qbar, string, error)
+	mirrorExecFn func(ctx context.Context, p PendingEntry)
+	roll         *rollState
+
+	scans scanRing
 }
 
 // Open loads config-independent runtime pieces: ledger, state, market client.
@@ -63,6 +82,7 @@ func Open(c *Config, lg *log.Logger) (*Desk, error) {
 	}
 	d := &Desk{C: c, S: st, M: &Market{Base: c.BaseURL}, Store: store, B: b, Ind: defaultInd(c),
 		tick: map[string]Ticker{}, oiCache: map[string]oiEntry{}, logger: lg, tradesLog: len(b.Trades)}
+	d.applyRealism()
 	if st.PeakEquity <= 0 {
 		eq, _ := b.Equity(b.Marks)
 		st.PeakEquity = eq
@@ -86,6 +106,26 @@ func (d *Desk) Run(ctx context.Context) error {
 	defer d.Store.Close()
 	d.nextCycle = time.Now()
 	for ctx.Err() == nil {
+		d.liveTick(ctx, false)
+		if d.Live != nil && d.Live.stopped != "" {
+			d.persist()
+			return nil
+		}
+		if d.C.Mirror.Enabled {
+			every := time.Duration(d.C.Mirror.EverySecs) * time.Second
+			if every <= 0 {
+				every = 15 * time.Second
+			}
+			if time.Since(d.mirrorAt) >= every {
+				d.mirrorAt = time.Now()
+				d.mirrorSync(ctx, time.Now().UTC())
+			}
+		}
+		// Roll legs first: they need the 1m close within seconds; the 5m cycle's own legs allow 150 s.
+		if d.rollDue(time.Now()) && !(d.Live != nil && d.Live.stopped != "") {
+			d.rollStep(ctx, time.Now().UTC())
+			d.persist()
+		}
 		if !time.Now().Before(d.nextCycle) {
 			if err := d.Cycle(ctx); err != nil {
 				d.logf("cycle error: %v", err)
@@ -102,6 +142,9 @@ func (d *Desk) Run(ctx context.Context) error {
 		wait := 5 * time.Second
 		if until := time.Until(d.nextCycle); until > 0 && until < wait {
 			wait = until
+		}
+		if rw := d.rollWake(time.Now()); rw > 0 && rw < wait {
+			wait = rw
 		}
 		select {
 		case <-ctx.Done():
@@ -171,9 +214,17 @@ func (d *Desk) Cycle(ctx context.Context) error {
 	if killSet(d.C.KillFile) {
 		d.B.Killed = true
 	}
+	d.liveTick(ctx, true)
+	if d.Live != nil && d.Live.stopped != "" {
+		return nil
+	}
+	if err := d.M.RefreshUniverse(ctx); err != nil {
+		d.logf("universe: %v", err)
+	}
 	if err := d.refreshPremium(ctx); err != nil {
 		return fmt.Errorf("premium index: %w", err)
 	}
+	d.markoutNonBinance(ctx, now)
 	// At each new 15m close the scanner ranking is refreshed first (one ticker call in plain mode), so the
 	// rules see the coins that are hot right now. Backtest: a ranking 1h stale cut the edge to a fraction
 	// (research/overhaul/../r3 lag.log); a fresh one at the close matches the research universe.
@@ -279,6 +330,7 @@ func (d *Desk) closePos(sym string, px float64, ts int64, reason string) {
 		d.logf("ERROR close %s: %v", sym, err)
 		return
 	}
+	d.liveExit(context.Background(), sym, reason)
 	delete(d.S.Meta, sym)
 	delete(d.S.NextFunding, sym)
 	d.logf("CLOSED %s %s reason=%s entry=%.6g exit=%.6g net=%.2f", sym, tr.Side, reason, tr.Entry, tr.Exit, tr.NetPnL)
@@ -318,6 +370,7 @@ func (d *Desk) managePosition(sym string, closed []feed.Candle, now time.Time) {
 				d.B.Trades[len(d.B.Trades)-1].Reason = tr.Reason
 			}
 			d.logf("CLOSED %s intrabar reason=%s net=%.2f", sym, tr.Reason, tr.NetPnL)
+			d.liveExit(context.Background(), sym, tr.Reason)
 			delete(d.S.Meta, sym)
 			delete(d.S.NextFunding, sym)
 			return
@@ -346,12 +399,28 @@ func (d *Desk) managePosition(sym string, closed []feed.Candle, now time.Time) {
 		return
 	}
 	nowMS := now.UnixMilli()
+	// Live mark checks (covers the entry bar and the gap to the forming bar).
+	// rules.min_leverage desks (paper hf20x): the stop can sit beyond the liquidation price, so the
+	// liquidation is checked first, like the closed-bar path (paper.stopExitThrough). Off by default.
+	liqBeyondStop := d.C.Rules.MinLeverage > 0 && pos.Liq > 0 &&
+		((pos.Side == "long" && px <= pos.Liq) || (pos.Side == "short" && px >= pos.Liq))
 	switch {
-	case pos.Stop > 0 && ((pos.Side == "long" && px <= pos.Stop) || (pos.Side == "short" && px >= pos.Stop)):
-		d.closePos(sym, px, nowMS, stopReason(m))
+	case liqBeyondStop:
+		d.closePos(sym, pos.Liq, nowMS, "liquidation")
 		return
-	case pos.Take > 0 && ((pos.Side == "long" && px >= pos.Take) || (pos.Side == "short" && px <= pos.Take)):
-		d.closePos(sym, px, nowMS, "take_profit")
+	case pos.Stop > 0 && ((pos.Side == "long" && px <= pos.Stop) || (pos.Side == "short" && px >= pos.Stop)):
+		spx := px
+		if d.B.Real != nil {
+			spx = pos.Stop // the exchange stop triggers at the stop; the measured stop slippage is added by the broker
+		}
+		d.closePos(sym, spx, nowMS, stopReason(m))
+		return
+	case paper.TakeHit(pos.Side, pos.Take, px, d.B.TakeThrough):
+		tpx := px
+		if d.B.TakeThrough > 0 {
+			tpx = pos.Take // limit target on the exchange: the fill is the target, not the mark
+		}
+		d.closePos(sym, tpx, nowMS, "take_profit")
 		return
 	case pos.Liq > 0 && ((pos.Side == "long" && px <= pos.Liq) || (pos.Side == "short" && px >= pos.Liq)):
 		d.closePos(sym, px, nowMS, "liquidation")

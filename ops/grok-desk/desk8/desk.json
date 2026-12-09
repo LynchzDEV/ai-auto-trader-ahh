@@ -1,0 +1,109 @@
+{
+  "name": "grok-desk8",
+  "title": "Minute Wick Stretch 2.75%",
+  "engine": "roll",
+  "summary": "Same two minute-scan wick-fade legs as desk 6 (W15, W60), base risk 2.75% (AT-21, was 2.0%) with a drawdown throttle: risk x0.5 while realized equity is >= 30% below its realized peak (AT-15 'T30'). The W15 leg's risk is x1.5 when the coin's 24h move in the faded direction (stretch) is >= 18.6% (the Apr-Jun median), else x0.5; W60 unchanged. Backtest (NOT live; AT-12, 0.24% round trip + funding): IS +368%, OOS Jul-Nov +911% with max DD 39% vs desk6 at 2.0% +445% (38%); 61/61 rolling starts doubled, median 37 days. Stretch and BTC DVOL 24h change are logged on every trade. AT-15 sim (NOT live; 20,000 day-block paths, Jul-Nov trades): 2.75% + T30 median 30.8 days to 2x, P(2x within 60d) 77%, P(DD>60% before 2x) 0.4% (0.9% at 1.5x costs, 2.2% on Oct-Nov), vs 2.0% no rules 39.9 days / 74% / 0.9%.",
+  "paper_only": true,
+  "initial_equity": 150,
+  "port": 8095,
+  "universe": {
+    "rank": "hot",
+    "top_n": 20
+  },
+  "strategy": {
+    "kind": "wick",
+    "params": {
+      "w": 3,
+      "v": 6,
+      "r": 10,
+      "side": "both",
+      "ksl": 3,
+      "rr": 2,
+      "hold_mins": 480,
+      "min_bars": 120
+    }
+  },
+  "roll": {
+    "rerank_mins": 5,
+    "scan_top_n": 20,
+    "max_late_s": 25,
+    "entries_on_gate": false,
+    "threads": 6,
+    "legs": [
+      {
+        "name": "W15",
+        "bar_mins": 15,
+        "min_bars": 120,
+        "params": {
+          "w": 3,
+          "v": 6,
+          "r": 10,
+          "side": "both",
+          "ksl": 3,
+          "rr": 2,
+          "hold_mins": 480
+        },
+        "stretch_size": {
+          "thr": 0.186,
+          "hi": 1.5,
+          "lo": 0.5
+        }
+      },
+      {
+        "name": "W60",
+        "bar_mins": 60,
+        "min_bars": 100,
+        "params": {
+          "w": 2.5,
+          "v": 4,
+          "r": 10,
+          "side": "both",
+          "ksl": 3,
+          "rr": 2,
+          "hold_mins": 480
+        }
+      }
+    ]
+  },
+  "rules": {
+    "name": "at12_stretch_sized_w15_at15_t30",
+    "legs": [
+      {
+        "name": "W15 rolling 15m wick fade every minute, risk x1.5 if stretch >= 18.6% else x0.5"
+      },
+      {
+        "name": "W60 rolling 1h wick fade every minute (unchanged)"
+      }
+    ]
+  },
+  "risk_pct": 2.75,
+  "max_positions": 6,
+  "max_notional_x": 5,
+  "max_leverage": 20,
+  "daily_loss_halt_pct": 20,
+  "kill_drawdown_pct": 60,
+  "stale_secs": 330,
+  "risk_rules": {
+    "throttle": [
+      {
+        "dd": 0.3,
+        "mult": 0.5
+      }
+    ]
+  },
+  "realism": {
+    "enabled": true,
+    "taker_fee_bps": 5,
+    "maker_fee_bps": 2,
+    "entry_slip_bps": 0,
+    "stop_slip_bps": 25,
+    "exit_slip_bps": 5,
+    "tp_through_bps": 2,
+    "exchange_rules": true,
+    "capital_cap_usdt": 150,
+    "free_margin_pct": 15,
+    "max_leverage": 10,
+    "min_notional_buffer": 1.02,
+    "since": "2026-12-08 19:37 ICT"
+  }
+}

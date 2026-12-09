@@ -36,10 +36,6 @@ func Init(dataDir string) error {
 	return nil
 }
 
-func GetDB() *sql.DB {
-	return db
-}
-
 func Close() error {
 	if db != nil {
 		return db.Close()

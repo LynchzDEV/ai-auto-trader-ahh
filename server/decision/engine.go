@@ -108,40 +108,6 @@ func (e *Engine) MakeDecision(ctx *Context) (*FullDecision, error) {
 	return fullDecision, parseErr
 }
 
-// MakeDecisionWithRetry makes a decision with retry logic
-func (e *Engine) MakeDecisionWithRetry(ctx *Context, maxRetries int) (*FullDecision, error) {
-	var lastErr error
-
-	for attempt := 1; attempt <= maxRetries; attempt++ {
-		fullDecision, err := e.MakeDecision(ctx)
-		if err == nil {
-			return fullDecision, nil
-		}
-
-		lastErr = err
-		log.Printf("Decision attempt %d/%d failed: %v", attempt, maxRetries, err)
-
-		if attempt < maxRetries {
-			// Wait before retry with exponential backoff
-			waitTime := time.Duration(attempt*2) * time.Second
-			time.Sleep(waitTime)
-		}
-	}
-
-	return nil, fmt.Errorf("max retries exceeded: %w", lastErr)
-}
-
-// FilterActionableDecisions filters out hold/wait decisions
-func FilterActionableDecisions(decisions []Decision) []Decision {
-	var actionable []Decision
-	for _, d := range decisions {
-		if !IsPassiveAction(d.Action) {
-			actionable = append(actionable, d)
-		}
-	}
-	return actionable
-}
-
 // FilterOpeningDecisions returns only opening decisions
 func FilterOpeningDecisions(decisions []Decision) []Decision {
 	var opening []Decision
@@ -162,60 +128,4 @@ func FilterClosingDecisions(decisions []Decision) []Decision {
 		}
 	}
 	return closing
-}
-
-// GetDecisionsBySymbol returns decisions for a specific symbol
-func GetDecisionsBySymbol(decisions []Decision, symbol string) []Decision {
-	var result []Decision
-	for _, d := range decisions {
-		if d.Symbol == symbol {
-			result = append(result, d)
-		}
-	}
-	return result
-}
-
-// GetHighConfidenceDecisions returns decisions above a confidence threshold
-func GetHighConfidenceDecisions(decisions []Decision, minConfidence int) []Decision {
-	var result []Decision
-	for _, d := range decisions {
-		if d.Confidence >= minConfidence {
-			result = append(result, d)
-		}
-	}
-	return result
-}
-
-// SummarizeDecisions returns a human-readable summary of decisions
-func SummarizeDecisions(decisions []Decision) string {
-	if len(decisions) == 0 {
-		return "No decisions"
-	}
-
-	if len(decisions) == 1 && decisions[0].Action == ActionWait {
-		return "WAIT: " + decisions[0].Reasoning
-	}
-
-	var summary string
-	for i, d := range decisions {
-		if i > 0 {
-			summary += " | "
-		}
-		switch d.Action {
-		case ActionOpenLong:
-			summary += fmt.Sprintf("LONG %s $%.0f @%dx", d.Symbol, d.PositionSizeUSD, d.Leverage)
-		case ActionOpenShort:
-			summary += fmt.Sprintf("SHORT %s $%.0f @%dx", d.Symbol, d.PositionSizeUSD, d.Leverage)
-		case ActionCloseLong:
-			summary += fmt.Sprintf("CLOSE LONG %s", d.Symbol)
-		case ActionCloseShort:
-			summary += fmt.Sprintf("CLOSE SHORT %s", d.Symbol)
-		case ActionHold:
-			summary += fmt.Sprintf("HOLD %s", d.Symbol)
-		case ActionWait:
-			summary += "WAIT"
-		}
-	}
-
-	return summary
 }

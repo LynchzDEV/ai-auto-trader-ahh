@@ -1231,24 +1231,6 @@ func (c *BinanceClient) CancelAlgoOrder(ctx context.Context, symbol string, algo
 	return nil
 }
 
-// GetOpenOrders returns all open orders for a symbol
-func (c *BinanceClient) GetOpenOrders(ctx context.Context, symbol string) ([]Order, error) {
-	params := url.Values{}
-	params.Set("symbol", symbol)
-
-	body, err := c.doRequest(ctx, "GET", "/fapi/v1/openOrders", params, true)
-	if err != nil {
-		return nil, err
-	}
-
-	var orders []Order
-	if err := json.Unmarshal(body, &orders); err != nil {
-		return nil, fmt.Errorf("failed to parse orders: %w", err)
-	}
-
-	return orders, nil
-}
-
 // Trade represents a single trade (fill) from Binance
 type Trade struct {
 	ID              int64   `json:"id"`
@@ -1295,38 +1277,6 @@ func (c *BinanceClient) GetTradeHistory(ctx context.Context, symbol string, star
 	}
 
 	return trades, nil
-}
-
-// GetIncomeHistory retrieves income history (PnL, funding, commission, etc.)
-// incomeType can be: REALIZED_PNL, FUNDING_FEE, COMMISSION, etc.
-func (c *BinanceClient) GetIncomeHistory(ctx context.Context, symbol, incomeType string, startTime int64, limit int) ([]map[string]interface{}, error) {
-	params := url.Values{}
-	if symbol != "" {
-		params.Set("symbol", symbol)
-	}
-	if incomeType != "" {
-		params.Set("incomeType", incomeType)
-	}
-	if startTime > 0 {
-		params.Set("startTime", strconv.FormatInt(startTime, 10))
-	}
-	if limit > 0 {
-		params.Set("limit", strconv.Itoa(limit))
-	} else {
-		params.Set("limit", "100")
-	}
-
-	body, err := c.doRequest(ctx, "GET", "/fapi/v1/income", params, true)
-	if err != nil {
-		return nil, err
-	}
-
-	var income []map[string]interface{}
-	if err := json.Unmarshal(body, &income); err != nil {
-		return nil, fmt.Errorf("failed to parse income: %w", err)
-	}
-
-	return income, nil
 }
 
 func parseFloat(v interface{}) float64 {

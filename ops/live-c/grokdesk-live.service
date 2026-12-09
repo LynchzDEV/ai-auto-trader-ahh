@@ -1,0 +1,29 @@
+[Unit]
+Description=grokdesk live runner (desk C, REAL MONEY since 2026-12-07, cap 153.6 USDT) - DRY_RUN unless runtime.env has DRY_RUN=0 and /home/desk/LIVE_GO exists
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=900
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=desk
+Group=desk
+WorkingDirectory=/home/desk/grokdesk
+EnvironmentFile=/home/desk/grokdesk/runtime.env
+EnvironmentFile=-/home/desk/grokdesk/.env
+ExecStart=/home/desk/grokdesk/grokdesk-live run --config /home/desk/grokdesk/live-c.json
+# exit 0 = the runner stopped itself on purpose (kill, ban, hard stop) and stays down; crashes restart slowly
+Restart=on-failure
+RestartSec=60
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/desk/grokdesk
+ProtectKernelTunables=true
+ProtectControlGroups=true
+MemoryMax=600M
+
+[Install]
+WantedBy=multi-user.target

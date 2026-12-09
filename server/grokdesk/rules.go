@@ -70,6 +70,38 @@ type RulesConfig struct {
 	StaleSecs map[string]int `json:"stale_secs,omitempty"`
 	// ScanAtClose refreshes the scanner ranking at every 15m close right before the rules run.
 	ScanAtClose bool `json:"scan_at_close,omitempty"`
+	// BTCTrend scales risk by BTC's trailing return (AT-22). nil / enabled=false = no change.
+	BTCTrend *BTCTrendSize `json:"btc_trend_size,omitempty"`
+	// Roll is the native desk6 minute wick fade (roll.go). nil / enabled=false = off.
+	Roll *RollConfig `json:"roll,omitempty"`
+	// MinLeverage is a leverage floor for rule entries (paper hf20x desk). 0 = off (every existing desk).
+	// The margin stays what the risk-based sizing would use; leverage is raised to the floor (capped by
+	// max_leverage), so the position is margin x leverage and P/L scales with the leverage.
+	MinLeverage int `json:"min_leverage,omitempty"`
+}
+
+// ruleSizing returns the leverage and margin (% of equity) of a rule entry. Risk-based: notional
+// eq*risk/sl, leverage just high enough to keep margin within min(maxMarginPct, maxPosPct), clamped to
+// [1, maxLev]. With minLev > 0 the margin is kept and the leverage is raised to at least minLev
+// (still capped by maxLev), so notional = margin x leverage.
+func ruleSizing(eq, risk, sl, maxMarginPct, maxPosPct float64, maxLev, minLev int) (int, float64) {
+	notional := eq * risk / sl
+	maxMargin := eq * math.Min(maxMarginPct, maxPosPct) / 100
+	lev := int(math.Ceil(notional / maxMargin))
+	if lev < 1 {
+		lev = 1
+	}
+	if lev > maxLev {
+		lev = maxLev
+	}
+	size := math.Min(notional/float64(lev)/eq*100, maxPosPct)
+	if minLev > 0 && lev < minLev {
+		lev = minLev
+		if lev > maxLev {
+			lev = maxLev
+		}
+	}
+	return lev, size
 }
 
 // ruleIntervals lists the intervals used by the legs, 15m first.
@@ -418,12 +450,7 @@ func (d *Desk) runRulesTF(ctx context.Context, now time.Time, execute bool, iv s
 				closed = append(closed, b)
 			}
 		}
-		// keep the trailing run of consecutive bars
-		k := len(closed) - 1
-		for k > 0 && int64(closed[k].t-closed[k-1].t) == step {
-			k--
-		}
-		closed = closed[k:]
+		closed = trailingRun(closed, step)
 		var s RuleSignal
 		evaluated := false
 		for li, leg := range legs {
@@ -485,6 +512,13 @@ func (d *Desk) runRulesTF(ctx context.Context, now time.Time, execute bool, iv s
 	}
 	*sigState = sigs
 	*scannedAt = now.UTC().Format(time.RFC3339)
+	recs := make([]CoinScan, 0, len(sigs))
+	at := now.UTC().Format(time.RFC3339)
+	leg := rulesLegLabel(iv)
+	for _, s := range sigs {
+		recs = append(recs, CoinScan{At: at, Symbol: s.Symbol, Leg: leg, Result: coinScanResult(s.Signal, s.Outcome, s.Error)})
+	}
+	d.recordCoinScans(recs)
 	n := 0
 	for _, s := range sigs {
 		if s.Signal != "NONE" {
@@ -493,6 +527,19 @@ func (d *Desk) runRulesTF(ctx context.Context, now time.Time, execute bool, iv s
 		}
 	}
 	d.logf("rules[%s]: bar %s scanned %d symbols, %d signals (%dms after close)", iv, time.UnixMilli(barClose-step).UTC().Format(time.RFC3339), len(sigs), n, time.Now().UnixMilli()-barClose)
+}
+
+// trailingRun keeps the trailing run of consecutive bars (no gaps of more than one step).
+// An empty input returns an empty run (the inline version indexed closed[-1:] and panicked).
+func trailingRun(closed []qbar, step int64) []qbar {
+	if len(closed) == 0 {
+		return closed
+	}
+	k := len(closed) - 1
+	for k > 0 && int64(closed[k].t-closed[k-1].t) == step {
+		k--
+	}
+	return closed[k:]
 }
 
 // ruleOpen counts open rule positions entered on interval iv.
@@ -519,6 +566,9 @@ func (d *Desk) ruleEntry(ctx context.Context, s RuleSignal, barClose int64, now 
 	if _, ok := d.B.Positions[s.Symbol]; ok {
 		return "skipped: position already open"
 	}
+	if d.Live != nil && s.Source != "binance" {
+		return "skipped: live runner trades Binance candles only (got " + s.Source + ")"
+	}
 	iv := s.Interval
 	if iv == "" {
 		iv = "15m"
@@ -527,21 +577,16 @@ func (d *Desk) ruleEntry(ctx context.Context, s RuleSignal, barClose int64, now 
 		return fmt.Sprintf("skipped: %s leg slots full (%d)", iv, lim)
 	}
 	eq, _ := d.B.Equity(d.B.Marks)
-	sl := float64(s.SLPct)
+	// Size on the stop execEntry will actually use (it clamps to the settings), so the loss at the stop
+	// stays within risk_pct even if a caller passes an unclamped sl_pct.
+	sl := clamp(float64(s.SLPct), st.MinSLPct, st.MaxSLPct)
 	risk := float64(s.RiskPct)
 	if risk <= 0 {
 		risk = rc.RiskPct
 	}
-	notional := eq * risk / sl
-	maxMargin := eq * math.Min(rc.MaxMarginPct, st.MaxPositionPct) / 100
-	lev := int(math.Ceil(notional / maxMargin))
-	if lev < 1 {
-		lev = 1
-	}
-	if lev > st.MaxLeverage {
-		lev = st.MaxLeverage
-	}
-	size := math.Min(notional/float64(lev)/eq*100, st.MaxPositionPct)
+	btcMult, btcNote := d.btcTrendMult(ctx, s.Signal, s.Leg, now)
+	risk *= btcMult
+	lev, size := ruleSizing(eq, risk, sl, rc.MaxMarginPct, st.MaxPositionPct, st.MaxLeverage, rc.MinLeverage)
 	id := "rules-" + time.UnixMilli(barClose).UTC().Format("20060102T1504Z")
 	if iv != "15m" {
 		id = "rules" + iv + "-" + time.UnixMilli(barClose).UTC().Format("20060102T1504Z")
@@ -549,6 +594,9 @@ func (d *Desk) ruleEntry(ctx context.Context, s RuleSignal, barClose int64, now 
 	dc := Decision{Symbol: s.Symbol, Action: s.Signal, Confidence: 99, Leverage: lev, SizePct: round(size, 3),
 		SLPct: sl, TPPct: float64(s.TPPct),
 		Reason: fmt.Sprintf("%s/%s: wick %.2f/%.2f ATR, vol %.1fx, rsi %.1f, close_pos %.2f", rc.Name, s.Leg, s.LowWick, s.UpWick, s.VolRatio, s.RSI, s.ClosePos)}
+	if btcNote != "" {
+		dc.Reason += "; " + btcNote
+	}
 	if s.TrailDst > 0 {
 		dc.Trailing = &Trail{ActivatePct: float64(s.TrailAct), DistancePct: float64(s.TrailDst)}
 	}
@@ -566,7 +614,11 @@ func (d *Desk) ruleEntry(ctx context.Context, s RuleSignal, barClose int64, now 
 	if s.HoldMins > 0 {
 		m.HoldUntil = pos.OpenTime + int64(float64(s.HoldMins)*60000)
 	}
-	return fmt.Sprintf("executed %s risk %.2f%% %dx size %.1f%% sl %.2f%% tp %.2f%% trail %.2f/%.2f%% hold %.0fm", s.Leg, risk, lev, size, sl, float64(s.TPPct), float64(s.TrailAct), float64(s.TrailDst), float64(s.HoldMins))
+	out := fmt.Sprintf("executed %s risk %.2f%% %dx size %.1f%% sl %.2f%% tp %.2f%% trail %.2f/%.2f%% hold %.0fm", s.Leg, risk, lev, size, sl, float64(s.TPPct), float64(s.TrailAct), float64(s.TrailDst), float64(s.HoldMins))
+	if btcNote != "" {
+		out += " [" + btcNote + "]"
+	}
+	return out
 }
 
 // RulesScan evaluates the rule now without trading (diagnostics).

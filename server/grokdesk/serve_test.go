@@ -121,7 +121,7 @@ func getSnapshot(t *testing.T, h http.Handler) *Snapshot {
 	return &s
 }
 
-func near(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
+func nearServe(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
 
 func TestSnapshotAPI(t *testing.T) {
 	f := newFixture(t)
@@ -135,7 +135,7 @@ func TestSnapshotAPI(t *testing.T) {
 		t.Fatalf("status: %+v", s.Status)
 	}
 	a := s.Account
-	if a.ClosedTrades != 2 || a.Wins != 1 || a.Losses != 1 || !near(a.WinRatePct, 50) || a.OpenPositions != 1 {
+	if a.ClosedTrades != 2 || a.Wins != 1 || a.Losses != 1 || !nearServe(a.WinRatePct, 50) || a.OpenPositions != 1 {
 		t.Fatalf("account counts: %+v", a)
 	}
 	// Ledger mark 101 on 10 qty from entry ~100: uPnL = (101-entry)*qty.
@@ -143,10 +143,10 @@ func TestSnapshotAPI(t *testing.T) {
 	if p.Symbol != "XUSDT" || p.MarkSource != "ledger" || p.Mark != 101 || p.Confidence != 80 || p.Trailing == nil || p.StopDistPct == nil {
 		t.Fatalf("position: %+v", p)
 	}
-	if !near(p.UnrealizedPnL, (101-p.Entry)*p.Qty) || !near(a.UnrealizedPnL, p.UnrealizedPnL) {
+	if !nearServe(p.UnrealizedPnL, (101-p.Entry)*p.Qty) || !nearServe(a.UnrealizedPnL, p.UnrealizedPnL) {
 		t.Fatalf("uPnL %v vs account %v", p.UnrealizedPnL, a.UnrealizedPnL)
 	}
-	if !near(a.NetPnL, a.Equity-1000) || !near(a.Equity, a.Cash+p.Margin+p.UnrealizedPnL) || a.PeakEquity != math.Max(1010, a.Equity) {
+	if !nearServe(a.NetPnL, a.Equity-1000) || !nearServe(a.Equity, a.Cash+p.Margin+p.UnrealizedPnL) || a.PeakEquity != math.Max(1010, a.Equity) {
 		t.Fatalf("equity math: %+v", a)
 	}
 	if s.Trades[0].Symbol != "BUSDT" || s.Trades[1].Symbol != "AUSDT" {
@@ -163,7 +163,7 @@ func TestSnapshotAPI(t *testing.T) {
 			t.Fatalf("equity curve not strictly increasing at %d: %+v", i, s.EquityCurve)
 		}
 	}
-	if last := s.EquityCurve[len(s.EquityCurve)-1]; !near(last.Equity, round(a.Equity, 4)) {
+	if last := s.EquityCurve[len(s.EquityCurve)-1]; !nearServe(last.Equity, round(a.Equity, 4)) {
 		t.Fatalf("curve should end at live equity %v, got %v", a.Equity, last)
 	}
 	if len(s.Results) != 4 || s.Results[0].Reason != "r3" || s.ResultCounts["rejected"] != 2 || s.ResultCounts["executed"] != 1 {
@@ -209,7 +209,7 @@ func TestSnapshotLiveMarks(t *testing.T) {
 	if p.MarkSource != "live" || p.Mark != 110 || p.LedgerMark != 101 || s.Marks.Source != "binance" {
 		t.Fatalf("live mark not applied: %+v marks=%+v", p, s.Marks)
 	}
-	if !near(p.UnrealizedPnL, (110-p.Entry)*p.Qty) || !near(s.Account.UnrealizedPnL, p.UnrealizedPnL) || s.Account.Equity <= s.Account.LedgerEquity {
+	if !nearServe(p.UnrealizedPnL, (110-p.Entry)*p.Qty) || !nearServe(s.Account.UnrealizedPnL, p.UnrealizedPnL) || s.Account.Equity <= s.Account.LedgerEquity {
 		t.Fatalf("live uPnL/equity: %+v %+v", p, s.Account)
 	}
 	if calls.Load() == 0 {
