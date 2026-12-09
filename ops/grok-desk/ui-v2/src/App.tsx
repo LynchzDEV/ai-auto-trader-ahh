@@ -71,22 +71,6 @@ export default function App() {
 
   const tree = dual ? 'dual' : 'phone'
   if (route.page === 'router') return (<><SignalRouter />{!dual && <TabBar route={route} deskId={deskId} />}</>)
-  if (dual && route.page === 'all') {
-    // Overview: full width so the main table is readable at a glance (desk pages keep the two-pane layout).
-    return (
-      <MotionConfig reducedMotion="user">
-      <div className="min-h-dvh">
-        <header className="header-aura sticky top-0 z-20 border-b border-white/[0.04] bg-zinc-950/80 px-6 py-3 backdrop-blur-xl">
-          <div className="relative z-10 mx-auto flex max-w-[1500px] items-center justify-between gap-3">
-            <span className="text-[15px] font-semibold tracking-tight">Paper desks · Overview</span>
-            <Freshness snap={snap} now={now} err={err} />
-          </div>
-        </header>
-        <main className="mx-auto max-w-[1500px] px-6 pb-10 pt-3">{snap ? <Overview snap={snap} now={now} /> : <Loading err={err} />}</main>
-      </div>
-      </MotionConfig>
-    )
-  }
   if (dual) {
     const right = route.page === 'versions' ? 'versions' : 'desk'
     return (
