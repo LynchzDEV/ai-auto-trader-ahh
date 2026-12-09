@@ -65,14 +65,14 @@ type fakeResp struct {
 	hdr  http.Header
 }
 
-// fakeEx answers requests by host+path. Unhandled paths return 404.
-type fakeEx struct {
+// fakeMarketEx answers requests by host+path. Unhandled paths return 404.
+type fakeMarketEx struct {
 	mu      sync.Mutex
 	calls   map[string]int // "binance:/fapi/v1/klines" -> count
 	handler func(host, path string, q map[string]string, n int) fakeResp
 }
 
-func (f *fakeEx) RoundTrip(r *http.Request) (*http.Response, error) {
+func (f *fakeMarketEx) RoundTrip(r *http.Request) (*http.Response, error) {
 	host := "gate"
 	if strings.Contains(r.URL.Host, "binance") {
 		host = "binance"
@@ -100,7 +100,7 @@ func (f *fakeEx) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: res.code, Body: io.NopCloser(strings.NewReader(res.body)), Header: h, Request: r}, nil
 }
 
-func (f *fakeEx) count(prefix string) int {
+func (f *fakeMarketEx) count(prefix string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	n := 0
@@ -112,7 +112,7 @@ func (f *fakeEx) count(prefix string) int {
 	return n
 }
 
-func newFakeMarket(fx *fakeEx) *Market {
+func newFakeMarket(fx *fakeMarketEx) *Market {
 	return &Market{Base: "https://fapi.binance.com", GateBase: "https://api.gateio.ws/api/v4", HTTP: &http.Client{Transport: fx}}
 }
 
@@ -176,7 +176,7 @@ func marketHandler(marks map[string]float64) func(host, path string, q map[strin
 }
 
 // propDesk is a desk with a temp ops dir, a fake market and random-ish caps.
-func propDesk(t *testing.T, fx *fakeEx, caps Caps) *Desk {
+func propDesk(t *testing.T, fx *fakeMarketEx, caps Caps) *Desk {
 	t.Helper()
 	dir := t.TempDir()
 	for _, p := range []string{"results", "requests", "decisions", "state", "logs"} {

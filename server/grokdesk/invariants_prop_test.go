@@ -9,6 +9,7 @@ import (
 	"math"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/quick"
@@ -27,7 +28,7 @@ func TestPropNoBinanceRequestWhileBanned(t *testing.T) {
 	f := func(seed int64) bool {
 		resetBan()
 		r := rand.New(rand.NewSource(seed))
-		fx := &fakeEx{handler: func(host, path string, q map[string]string, n int) fakeResp { return fakeResp{code: 200, body: "[]"} }}
+		fx := &fakeMarketEx{handler: func(host, path string, q map[string]string, n int) fakeResp { return fakeResp{code: 200, body: "[]"} }}
 		m := newFakeMarket(fx)
 		for i := 0; i < 25; i++ {
 			switch r.Intn(5) {
@@ -116,7 +117,7 @@ func TestPropBanUntilSecondsOrMillis(t *testing.T) {
 func TestProp418IsFinal(t *testing.T) {
 	for _, code := range []int{418, 429} {
 		resetBan()
-		fx := &fakeEx{handler: func(host, path string, q map[string]string, n int) fakeResp {
+		fx := &fakeMarketEx{handler: func(host, path string, q map[string]string, n int) fakeResp {
 			return fakeResp{code: code, body: `{"code":-1003,"msg":"banned"}`}
 		}}
 		m := newFakeMarket(fx)
@@ -147,9 +148,16 @@ func TestProp418IsFinal(t *testing.T) {
 // before falling back to Gate, and never fall back while a retry can still succeed. Exhaustive over
 // the number of failures 0..5.
 func TestBinanceRetriedFourTimesBeforeGate(t *testing.T) {
+	// The stack's Gate-path universe guard (strictTradable) refuses Gate data when no universe list is
+	// available, so give the test a list that contains XUSDT; the retry-before-Gate behaviour is unchanged.
+	uf := filepath.Join(t.TempDir(), "binance_universe.json")
+	if err := os.WriteFile(uf, []byte(fmt.Sprintf(`{"fetched_ms":%d,"symbols":["XUSDT"]}`, time.Now().UnixMilli())), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GROKDESK_UNIVERSE_FILE", uf)
 	for fails := 0; fails <= 5; fails++ {
 		resetBan()
-		fx := &fakeEx{handler: func(host, path string, q map[string]string, n int) fakeResp {
+		fx := &fakeMarketEx{handler: func(host, path string, q map[string]string, n int) fakeResp {
 			if host == "binance" {
 				if n <= fails {
 					return fakeResp{code: 503, body: "busy"}
@@ -173,7 +181,7 @@ func TestBinanceRetriedFourTimesBeforeGate(t *testing.T) {
 		if err != nil || src != want {
 			t.Fatalf("klines: %d transient failures -> source %q err %v, want %q", fails, src, err, want)
 		}
-		fx2 := &fakeEx{handler: fx.handler}
+		fx2 := &fakeMarketEx{handler: fx.handler}
 		d.M = newFakeMarket(fx2)
 		if _, err := d.M.Tickers(context.Background()); err != nil {
 			t.Fatal(err)
@@ -225,7 +233,7 @@ func TestPropTrailingRun(t *testing.T) {
 // End to end: a scanner coin whose kline call returns an empty list must not crash the rules scan.
 func TestRulesScanEmptyKlinesNoPanic(t *testing.T) {
 	resetBan()
-	fx := &fakeEx{handler: func(host, path string, q map[string]string, n int) fakeResp { return fakeResp{code: 200, body: "[]"} }}
+	fx := &fakeMarketEx{handler: func(host, path string, q map[string]string, n int) fakeResp { return fakeResp{code: 200, body: "[]"} }}
 	d := propDesk(t, fx, Caps{MaxLeverage: 10, MaxPositionPct: 50, MaxPositions: 4, MaxRiskPerTradePct: 10, MinSLPctFloor: 0.5, MaxTPPct: 100})
 	d.C.Rules = RulesConfig{Enabled: true, TopN: 5, RiskPct: 1, MaxMarginPct: 25, MinBars: 50, Legs: []RuleLeg{{Name: "A", Side: "both", WickATR: 2, VolRatio: 3, SLATR: 3, RR: 2}}}
 	d.S.Scanner.Ranking = append(d.S.Scanner.Ranking, ScanEntry{Symbol: "XUSDT", Rank: 1})
@@ -284,7 +292,7 @@ func TestPropKillFileBlocksEntries(t *testing.T) {
 		resetBan()
 		r := rand.New(rand.NewSource(seed))
 		marks := map[string]float64{"AAAUSDT": 1 + r.Float64()*100, "BBBUSDT": 1 + r.Float64()*100}
-		fx := &fakeEx{handler: marketHandler(marks)}
+		fx := &fakeMarketEx{handler: marketHandler(marks)}
 		d := propDesk(t, fx, Caps{MaxLeverage: 20, MaxPositionPct: 50, MaxPositions: 6, MaxRiskPerTradePct: 10, MinSLPctFloor: 0.5, MaxTPPct: 100})
 		d.S.Settings.EntrySafety = false
 		_ = d.refreshPremium(context.Background())
@@ -320,7 +328,7 @@ func TestPropEntrySizingSlotsStops(t *testing.T) {
 		for _, s := range syms {
 			marks[s] = math.Pow(10, r.Float64()*6-3)
 		}
-		fx := &fakeEx{handler: marketHandler(marks)}
+		fx := &fakeMarketEx{handler: marketHandler(marks)}
 		caps := Caps{MaxLeverage: 1 + r.Intn(25), MaxPositionPct: 10 + r.Float64()*90, MaxPositions: 1 + r.Intn(8), MaxRiskPerTradePct: 1 + r.Float64()*9, MinSLPctFloor: 0.3 + r.Float64(), MaxTPPct: 100}
 		d := propDesk(t, fx, caps)
 		d.S.Settings.EntrySafety = false
@@ -578,7 +586,7 @@ func TestPropSettingsMergeWithinCaps(t *testing.T) {
 // the current behaviour so a fix shows up as a deliberate change.
 func TestCounterexampleFundingMissedSettlements(t *testing.T) {
 	resetBan()
-	d := propDesk(t, &fakeEx{calls: map[string]int{}, handler: func(h, p string, q map[string]string, n int) fakeResp { return fakeResp{code: 404} }}, Caps{MaxLeverage: 10, MaxPositionPct: 50, MaxPositions: 4, MaxRiskPerTradePct: 10, MinSLPctFloor: 0.5, MaxTPPct: 100})
+	d := propDesk(t, &fakeMarketEx{calls: map[string]int{}, handler: func(h, p string, q map[string]string, n int) fakeResp { return fakeResp{code: 404} }}, Caps{MaxLeverage: 10, MaxPositionPct: 50, MaxPositions: 4, MaxRiskPerTradePct: 10, MinSLPctFloor: 0.5, MaxTPPct: 100})
 	t0 := int64(1_800_000_000_000)
 	if _, err := d.B.Open("XUSDT", "long", 100, 100, 5, 90, 0, t0-1000); err != nil {
 		t.Fatal(err)
