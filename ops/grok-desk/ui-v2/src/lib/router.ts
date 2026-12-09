@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 
-export type Route = { page: 'all' } | { page: 'versions' } | { page: 'desk'; id: string } | { page: 'missing' }
+export type Route = { page: 'all' } | { page: 'versions' } | { page: 'router' } | { page: 'desk'; id: string } | { page: 'missing' }
 
 export function parse(path: string): Route {
   const p = path.replace(/\/+$/, '') || '/'
   if (p === '/' || p === '/grokdesk/all') return { page: 'all' }
   if (p === '/grokdesk/versions') return { page: 'versions' }
+  if (p === '/grokdesk/router') return { page: 'router' }
   if (p === '/grokdesk') return { page: 'desk', id: 'main' }
   const m = /^\/grokdesk\/([A-Za-z0-9][A-Za-z0-9_-]*)$/.exec(p)
   return m ? { page: 'desk', id: m[1] } : { page: 'missing' }
