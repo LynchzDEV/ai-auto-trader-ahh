@@ -11,6 +11,7 @@ export type Status = { killed?: boolean; halted?: boolean; desk_stale?: boolean;
 export type Desk = {
   id: string; label?: string; color?: string; error?: string; generated_at?: string; strategy?: string; legs?: string[]
   kind?: string; live_mode?: string; binance_env?: string
+  last_changed?: string | null
   account?: Account; status?: Status; last_scans?: CoinScan[]; positions?: Position[]; trades?: Trade[]; closed_trades_version?: number
   equity_curve?: Pt[]; realized_curve?: Pt[]; version?: Version; versions?: Version[]
 }

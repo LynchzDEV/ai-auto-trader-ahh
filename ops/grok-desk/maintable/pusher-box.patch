@@ -1,0 +1,251 @@
+--- a/ops/grok-desk/cf-worker/pusher.py
++++ b/ops/grok-desk/cf-worker/pusher.py
+@@ -7,7 +7,7 @@
+ Free Durable Object limits (100,000 requests/day and 100,000 SQL rows written/day; 20s interval
+ is at most ~4,320 writes/day). Secret is read from ingest-secret (chmod 600) and never printed.
+ """
+-import hashlib, json, os, time, urllib.request, urllib.error, datetime
++import hashlib, json, os, sys, time, urllib.request, urllib.error, datetime
+ 
+ HERE = os.path.dirname(os.path.abspath(__file__))
+ SRC = "http://127.0.0.1:8088/api/grokdesk/snapshot"
+@@ -37,6 +37,78 @@
+         return [{"id": "main", "label": "Main desk", "config": "desk.json", "port": 8088, "versions": None}]
+ 
+ 
++STATE = os.path.join(HERE, "state")  # git-ignored (**/state/)
++SAMPLE_MS = 5 * 60 * 1000
++
++
++def downsample(pts, n=300):
++    if len(pts) <= n + 1:
++        return pts
++    step = len(pts) / n
++    return [pts[int(i * step)] for i in range(n)] + [pts[-1]]
++
++
++def mtm_merge(did, curve, eq, started_ms=0):
++    """Persist a rolling mark-to-market sample (t, equity) per desk and merge it into the desk's equity_curve.
++    started_ms is the desk's original start (not the current version), so older samples are kept."""
++    try:
++        os.makedirs(STATE, exist_ok=True)
++        fp = os.path.join(STATE, f"mtm-{did}.json")
++        try:
++            S = json.load(open(fp))
++        except Exception:
++            S = []
++        now = int(time.time() * 1000)
++        if isinstance(eq, (int, float)) and (not S or now - S[-1]["t"] >= SAMPLE_MS):
++            S.append({"t": now, "equity": round(eq, 4)})
++            S = S[-3000:]
++            json.dump(S, open(fp + ".tmp", "w")); os.replace(fp + ".tmp", fp)
++        seen, out = set(), []
++        for p in sorted([x for x in curve + S if isinstance(x.get("t"), (int, float)) and isinstance(x.get("equity"), (int, float)) and x["t"] >= (started_ms or 0)], key=lambda x: x["t"]):
++            if p["t"] in seen:
++                continue
++            seen.add(p["t"]); out.append(p)
++        return out or curve
++    except Exception:
++        return curve
++
++
++def realized_curve(trades, start_eq, started_ms):
++    """Realized-only equity: start equity plus cumulative net PnL of closed trades (one point per close)."""
++    out = [{"t": started_ms, "equity": round(start_eq, 4)}] if started_ms else []
++    run = start_eq
++    for t in trades:
++        run += t.get("net_pnl", 0)
++        out.append({"t": t.get("close_time"), "equity": round(run, 4)})
++    return downsample(out)
++
++
++
++def load_last_scans(e, o):
++    """Ring of last scanned coins: from the desk snapshot if present, else state/last_scans.json."""
++    st = o.get("status") or {}
++    scans = st.get("last_scans") or o.get("last_scans")
++    if isinstance(scans, list) and scans:
++        return scans[-20:]
++    ops = o.get("ops_dir")
++    cfg = e.get("config") or ""
++    base = os.path.join(GD, os.path.dirname(cfg)) if os.path.dirname(cfg) else GD
++    candidates = []
++    if ops:
++        candidates.append(os.path.join(ops, "state", "last_scans.json"))
++    candidates.append(os.path.join(base, "state", "last_scans.json"))
++    for path in candidates:
++        try:
++            raw = json.load(open(path))
++            if isinstance(raw, dict):
++                raw = raw.get("scans") or []
++            if isinstance(raw, list) and raw:
++                return raw[-20:]
++        except Exception:
++            pass
++    return []
++
++
+ def desk_snapshot(e):
+     """Trimmed snapshot of one desk (its read-only UI server) + its numbered versions, for /grokdesk/all."""
+     try:
+@@ -64,24 +136,31 @@
+         cur = {"n": 1, "name": (cfg.get("rules") or {}).get("name", e["id"]), "started_ms": (curve[0].get("t") if curve else None) or (trades[0]["open_time"] if trades else None),
+                "start_equity": acct.get("initial_equity") or 1000.0, "note": "no versioning on this desk (single run)"}
+     st = cur.get("started_ms") or 0
+-    trades = [t for t in trades if t.get("close_time", 0) >= st]
+-    curve = [p for p in curve if (p.get("t") or 0) >= st] or curve[-1:]
+-    if len(curve) > 300:
+-        step = len(curve) / 300
+-        curve = [curve[int(i * step)] for i in range(300)] + [curve[-1]]
++    init = acct.get("initial_equity") or 1000.0
++    # Full-run start (v1 / first curve point), not the current version. Charts are "% vs 1,000 start".
++    desk_start = (vs[0].get("started_ms") if vs else None) or (curve[0].get("t") if curve else None) or (trades[0].get("open_time") if trades else None)
++    # Version stats stay scoped to the current version; curves and the trade tape stay the full run.
++    vtrades = [t for t in trades if t.get("close_time", 0) >= st]
++    if e.get("self_served"):
++        # pdesk curves only get a point when a trade closes (plus the live point), so sample mark-to-market equity here every 5 min
++        curve = mtm_merge(e["id"], curve, acct.get("equity"), desk_start or 0)
++    if desk_start and (not curve or (curve[0].get("t") or 0) > desk_start):
++        curve = [{"t": desk_start, "equity": round(init, 4)}] + list(curve)
++    curve = downsample(curve)
+     eq = acct.get("equity")
+     if isinstance(eq, (int, float)) and cur.get("start_equity"):
+         cur["equity"] = eq; cur["net_pnl"] = round(eq - cur["start_equity"], 2)
+         cur["net_pnl_pct"] = round(100 * (eq / cur["start_equity"] - 1), 2)
+         cur["progress_to_2x_pct"] = round(100 * (eq / cur["start_equity"] - 1), 1)
+-    eqs = [cur.get("start_equity") or 1000.0]
+-    for t in trades:
++    eqs = [cur.get("start_equity") or init]
++    for t in vtrades:
+         eqs.append(eqs[-1] + t.get("net_pnl", 0))
+     pk, mdd = eqs[0], 0.0
+     for x in eqs + [p.get("equity") for p in curve if isinstance(p.get("equity"), (int, float))]:
+         pk = max(pk, x); mdd = max(mdd, 1 - x / pk)
+-    wins = sum(1 for t in trades if t.get("net_pnl", 0) > 0)
+-    cur.update(trades=len(trades), win_rate_pct=round(100 * wins / len(trades), 1) if trades else None, max_drawdown_pct=round(100 * mdd, 2))
++    rcurve = realized_curve(trades, init, desk_start or (curve[0].get("t") if curve else None))
++    wins = sum(1 for t in vtrades if t.get("net_pnl", 0) > 0)
++    cur.update(trades=len(vtrades), win_rate_pct=round(100 * wins / len(vtrades), 1) if vtrades else None, max_drawdown_pct=round(100 * mdd, 2))
+     past = []
+     for v in reversed(vs[:-1]):
+         v = dict(v)
+@@ -91,10 +170,91 @@
+             v["trade_list"] = []
+         past.append(v)
+     rules = cfg.get("rules") or {}
+-    return {"id": e["id"], "label": e.get("label", e["id"]), "color": e.get("color"), "desk": o.get("desk"), "generated_at": o.get("generated_at"),
+-            "strategy": rules.get("name"), "legs": [l.get("name") for l in rules.get("legs") or []],
+-            "account": acct, "status": o.get("status"), "positions": o.get("positions") or [], "trades": trades[-100:], "closed_trades_version": len(trades),
+-            "equity_curve": curve, "version": cur, "versions": past}
++    scans = load_last_scans(e, o)
++    status = dict(o.get("status") or {})
++    if scans:
++        status["last_scans"] = scans
++        if not status.get("last_scan_at"):
++            status["last_scan_at"] = (scans[-1] or {}).get("at")
++    tp, tbase = today_pnl_ict(curve, eq, desk_start)
++    return {"id": e["id"], "label": e.get("label") or o.get("label", e["id"]), "color": e.get("color"), "desk": o.get("desk"), "generated_at": o.get("generated_at"),
++            "today_pnl_ict": tp, "today_base_ict": tbase, "last_changed": e.get("last_changed"), "started_ms": desk_start,
++            "kind": o.get("kind") or e.get("kind") or "paper", "live_mode": o.get("live_mode") or (o.get("status") or {}).get("live_mode"),
++            "binance_env": o.get("binance_env") or (o.get("status") or {}).get("binance_env"),
++            "strategy": ((rules.get("name") or "") + (" · " if rules.get("name") and e.get("last_changed") else "") + (e.get("last_changed") or "")) or None, "legs": [l.get("name") for l in rules.get("legs") or []],
++            "account": acct, "status": status, "last_scans": scans, "positions": o.get("positions") or [], "trades": trades[-100:], "closed_trades_version": len(trades),
++            "equity_curve": curve, "realized_curve": rcurve, "version": cur, "versions": past}
++
++
++ICT_TZ = datetime.timezone(datetime.timedelta(hours=7))
++
++
++def ict_midnight_ms():
++    now = datetime.datetime.now(ICT_TZ)
++    return int(now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000)
++
++
++def today_pnl_ict(curve, eq, started_ms):
++    """Equity now minus equity at 00:00 ICT today (last curve point at/before midnight). If the desk started today, vs its start."""
++    if not isinstance(eq, (int, float)):
++        return None, None
++    mid = ict_midnight_ms()
++    pts = sorted([p for p in curve or [] if isinstance(p.get("t"), (int, float)) and isinstance(p.get("equity"), (int, float))], key=lambda p: p["t"])
++    before = [p for p in pts if p["t"] <= mid]
++    if before:
++        base = before[-1]["equity"]
++    elif started_ms and started_ms >= mid and pts:
++        base = pts[0]["equity"]
++    else:
++        return None, None
++    return round(eq - base, 2), round(base, 2)
++
++
++TRIALS = ["trial-skip2023", "trial-strict125", "trial-skip-x125", "trial-sqz1h"]
++
++
++def verdicts():
++    """Pre-registered 'trades so far / needed for verdict' for the paper copies (research/ATTEMPTS.md: AI veto A/B, pass 54, Signal router).
++    Reuses the scoreboard scripts; advice only, nothing is applied."""
++    import subprocess
++    out = {}
++    try:
++        t = json.loads(subprocess.run([sys.executable, os.path.join(GD, "research", "trials_compare.py"), "--json"], capture_output=True, text=True, timeout=30).stdout)
++        for tid in TRIALS:
++            r = t.get(tid) or {}
++            n2023 = (r.get("twin_5m_trades_in_20_23utc") or {}).get("n", 0)
++            n5 = r.get("twin_5m_closed", 0)
++            nsq = (r.get("trial_1h_squeeze") or {}).get("n", 0)
++            if tid == "trial-skip2023":
++                so, need, what = n2023, 5, "twin 5m trades 20-23 UTC"
++            elif tid == "trial-strict125":
++                so, need, what = n5, 10, "twin 5m strict trades"
++            elif tid == "trial-skip-x125":
++                so, need, what = min(n2023, n5), None, f"20-23 UTC {n2023}/5 · strict {n5}/10"
++            else:
++                so, need, what = nsq, 10, "squeeze trades"
++            out[tid] = dict(so_far=so, needed=need, what=what, verdict=r.get("verdict"), since=r.get("window_start"))
++    except Exception as ex:
++        out["_trials_error"] = type(ex).__name__
++    try:
++        a = json.loads(subprocess.run([sys.executable, os.path.join(GD, "research", "aiveto_compare.py"), "--json"], capture_output=True, text=True, timeout=30).stdout)
++        out["livec-aiveto"] = dict(so_far=(a.get("twin") or {}).get("signals", 0), needed=15, what="twin entries", verdict=(a.get("rule") or {}).get("verdict"), since=a.get("window_start"))
++    except Exception as ex:
++        out["_aiveto_error"] = type(ex).__name__
++    try:
++        skips = 0
++        fp = os.path.join(GD, "livec-router", "state", "router_gate.jsonl")
++        if os.path.exists(fp):
++            for l in open(fp):
++                try:
++                    if str(json.loads(l).get("final", "")).upper() == "SKIP":
++                        skips += 1
++                except Exception:
++                    pass
++        out["livec-router"] = dict(so_far=skips, needed=10, what="router skips", verdict="WAIT", since="2026-12-09 08:58 ICT")
++    except Exception as ex:
++        out["_router_error"] = type(ex).__name__
++    return out
+ 
+ 
+ def push(body):
+@@ -116,10 +276,23 @@
+     try:
+         d = json.loads(fetch())
+         d["desks"] = [desk_snapshot(e) for e in registry()]
++        try:
++            vd = verdicts()
++            for x in d["desks"]:
++                if x.get("id") in vd:
++                    x["verdict"] = vd[x["id"]]
++        except Exception:
++            pass
++        try:  # signal router shadow view (router/router_live.py); small, read-only
++            d["router"] = json.load(open(os.path.join(GD, "router", "state", "view.json")))
++        except Exception:
++            pass
+         body = json.dumps(d).encode()
+         d = json.loads(body)
+         d.pop("generated_at", None)
+         d.pop("pushed_at", None)
++        if isinstance(d.get("router"), dict):
++            d["router"].pop("generated_ms", None)
+         d["desks"] = [{k: v for k, v in x.items() if k not in ("generated_at", "status")} for x in d["desks"]]
+         h = hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()
+         age = t0 - last_push if last_push else 1e9

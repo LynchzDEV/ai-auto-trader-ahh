@@ -1,0 +1,14 @@
+{
+ "versions": [
+  {
+   "n": 1,
+   "name": "hf_mirror_strict2x+signal_router",
+   "config_name": "hf_mirror_strict2x",
+   "config_hash": "",
+   "started_ms": 1796781510000,
+   "start_equity": 150.0,
+   "ended_ms": null,
+   "note": "Dec 9 2026 08:58 ICT: livec-twin settings + signal router filter enforced (router/router_gate.py), fresh 150 USDT paper"
+  }
+ ]
+}

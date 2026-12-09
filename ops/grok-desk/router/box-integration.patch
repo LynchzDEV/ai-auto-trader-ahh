@@ -1,0 +1,135 @@
+--- a/ops/grok-desk/ui-v2/src/App.tsx
++++ b/ops/grok-desk/ui-v2/src/App.tsx
+@@ -1,9 +1,10 @@
+ import { useEffect, useState } from 'react'
+ import { LayoutGroup, MotionConfig, motion } from 'motion/react'
+-import { History, LayoutGrid, LineChart } from 'lucide-react'
++import { History, LayoutGrid, LineChart, Workflow } from 'lucide-react'
+ import { DeskDetail, DeskSwitcher } from '@/components/DeskDetail'
+ import { Overview, useRanked } from '@/components/Overview'
+ import { Versions } from '@/components/Versions'
++import { SignalRouter } from '@/components/SignalRouter'
+ import { Spotlight } from '@/components/ui/spotlight'
+ import { Dot, Segmented } from '@/components/ui/primitives'
+ import { ago, longName, useSnapshot, type Snapshot } from '@/lib/data'
+@@ -28,6 +29,7 @@
+     { k: 'all', href: '/grokdesk/all', label: 'Overview', Icon: LayoutGrid },
+     { k: 'desk', href: '/grokdesk/' + encodeURIComponent(deskId), label: 'Desks', Icon: LineChart },
+     { k: 'versions', href: '/grokdesk/versions', label: 'Versions', Icon: History },
++    { k: 'router', href: '/grokdesk/router', label: 'Router', Icon: Workflow },
+   ]
+   return (
+     <nav className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.06] bg-zinc-950/80 backdrop-blur-xl">
+@@ -61,13 +63,14 @@
+   const deskId = route.page === 'desk' ? route.id : lastDesk || ranked[0]?.id || 'main'
+   useEffect(() => {
+     const d = snap?.desks.find((x) => x.id === deskId)
+-    document.title = route.page === 'versions' ? 'Versions · Paper desks' : route.page === 'desk' && d ? longName(d) + ' · Paper desks' : 'Paper desks'
++    document.title = route.page === 'router' ? 'Signal router · Paper desks' : route.page === 'versions' ? 'Versions · Paper desks' : route.page === 'desk' && d ? longName(d) + ' · Paper desks' : 'Paper desks'
+   }, [route, snap, deskId])
+   useEffect(() => {
+     if (route.page === 'versions' && location.hash && snap) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView()
+   }, [route, snap])
+ 
+   const tree = dual ? 'dual' : 'phone'
++  if (route.page === 'router') return (<><SignalRouter />{!dual && <TabBar route={route} deskId={deskId} />}</>)
+   if (dual) {
+     const right = route.page === 'versions' ? 'versions' : 'desk'
+     return (
+@@ -87,7 +90,7 @@
+         <div className="pane-gap" />
+         <main className="pane px-safe pt-safe">
+           <header className="header-aura sticky top-0 z-20 -mx-4 flex items-center justify-between gap-3 bg-zinc-950/80 px-4 py-3 backdrop-blur-xl [&>*]:relative [&>*]:z-10">
+-            <Segmented id="dual-tabs" value={right} options={[{ v: 'desk', label: 'Desk' }, { v: 'versions', label: 'Versions' }]} onChange={(v) => go(v === 'versions' ? '/grokdesk/versions' : '/grokdesk/' + encodeURIComponent(deskId))} />
++            <Segmented id="dual-tabs" value={right} options={[{ v: 'desk', label: 'Desk' }, { v: 'versions', label: 'Versions' }, { v: 'router', label: 'Signal router' }]} onChange={(v) => go(v === 'versions' ? '/grokdesk/versions' : v === 'router' ? '/grokdesk/router' : '/grokdesk/' + encodeURIComponent(deskId))} />
+             <span className="text-[12px] text-zinc-600">paper only · read-only</span>
+           </header>
+           <div className="mx-auto max-w-4xl pb-10">
+--- a/ops/grok-desk/ui-v2/src/lib/router.ts
++++ b/ops/grok-desk/ui-v2/src/lib/router.ts
+@@ -1,11 +1,12 @@
+ import { useEffect, useState } from 'react'
+ 
+-export type Route = { page: 'all' } | { page: 'versions' } | { page: 'desk'; id: string } | { page: 'missing' }
++export type Route = { page: 'all' } | { page: 'versions' } | { page: 'router' } | { page: 'desk'; id: string } | { page: 'missing' }
+ 
+ export function parse(path: string): Route {
+   const p = path.replace(/\/+$/, '') || '/'
+   if (p === '/' || p === '/grokdesk/all') return { page: 'all' }
+   if (p === '/grokdesk/versions') return { page: 'versions' }
++  if (p === '/grokdesk/router') return { page: 'router' }
+   if (p === '/grokdesk') return { page: 'desk', id: 'main' }
+   const m = /^\/grokdesk\/([A-Za-z0-9][A-Za-z0-9_-]*)$/.exec(p)
+   return m ? { page: 'desk', id: m[1] } : { page: 'missing' }
+--- a/ops/grok-desk/cf-worker/worker.js
++++ b/ops/grok-desk/cf-worker/worker.js
+@@ -118,11 +118,22 @@
+         const o = JSON.parse(rec.body);
+         delete o.hf_snapshot;
+         delete o.desks;
++        delete o.router;
+         o.pushed_at = rec.pushed_at;
+         body = JSON.stringify(o);
+       } catch (e) {}
+       return new Response(body, { status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-snapshot-pushed-at': rec.pushed_at || '' } });
+     }
++    if (url.pathname === '/api/grokdesk/router') {
++      let rec;
++      try { rec = await cachedSnap(env); } catch (e) { return json({ error: 'snapshot store error' }, 503); }
++      if (!rec) return json({ error: 'no snapshot yet (box pusher has not delivered one)' }, 503);
++      let r = null;
++      try { r = JSON.parse(rec.body).router || null; } catch (e) {}
++      if (!r) return json({ error: 'no router view in the latest push' }, 503);
++      r.pushed_at = rec.pushed_at;
++      return json(r);
++    }
+     if (url.pathname === '/api/grokdesk/desks' || url.pathname === '/api/grokdesk/hf' || /^\/api\/grokdesk\/desk\/[A-Za-z0-9][A-Za-z0-9_-]*$/.test(url.pathname)) {
+       let rec;
+       try { rec = await cachedSnap(env); } catch (e) { return json({ error: 'snapshot store error' }, 503); }
+--- a/ops/grok-desk/cf-worker/pusher.py
++++ b/ops/grok-desk/cf-worker/pusher.py
+@@ -203,10 +203,16 @@
+     try:
+         d = json.loads(fetch())
+         d["desks"] = [desk_snapshot(e) for e in registry()]
++        try:  # signal router shadow view (router/router_live.py); small, read-only
++            d["router"] = json.load(open(os.path.join(GD, "router", "state", "view.json")))
++        except Exception:
++            pass
+         body = json.dumps(d).encode()
+         d = json.loads(body)
+         d.pop("generated_at", None)
+         d.pop("pushed_at", None)
++        if isinstance(d.get("router"), dict):
++            d["router"].pop("generated_ms", None)
+         d["desks"] = [{k: v for k, v in x.items() if k not in ("generated_at", "status")} for x in d["desks"]]
+         h = hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()
+         age = t0 - last_push if last_push else 1e9
+--- a/ops/grok-desk/cf-worker/desks.json
++++ b/ops/grok-desk/cf-worker/desks.json
+@@ -122,6 +122,15 @@
+       "color": "#c084fc"
+     },
+     {
++      "id": "livec-router",
++      "label": "Paper trial: real desk + signal filter",
++      "config": "livec-router/desk.json",
++      "port": 8108,
++      "versions": "livec-router/versions",
++      "color": "#7ee787",
++      "last_changed": "Started: Dec 9 08:58 ICT \u2014 copy of the real desk that skips setups whose past win rate is clearly bad (signal router)"
++    },
++    {
+       "id": "trial-skip2023",
+       "label": "Paper trial: real desk + skip 5m 20-23 UTC",
+       "config": "trial-skip2023/desk.json",
+--- a/ops/grok-desk/ops/guardian.py
++++ b/ops/grok-desk/ops/guardian.py
+@@ -22,6 +22,7 @@
+  dict(id="trial-strict125", dir=OPS+"/trial-strict125", port=8105, kind="go", sup="grok-desk/trial-strict125/keep_alive.sh supervise", proc="bin/grokdesk-paper-trial run --config "+OPS+"/trial-strict125/desk.json", cyc=300, stuck=900, start=[OPS+"/trial-strict125/keep_alive.sh","start"], db="state/paper-trial-strict125.db"),   # pass 54: PAPER trial (livec-twin + one change)
+  dict(id="trial-skip-x125", dir=OPS+"/trial-skip-x125", port=8106, kind="go", sup="grok-desk/trial-skip-x125/keep_alive.sh supervise", proc="bin/grokdesk-paper-trial run --config "+OPS+"/trial-skip-x125/desk.json", cyc=300, stuck=900, start=[OPS+"/trial-skip-x125/keep_alive.sh","start"], db="state/paper-trial-skip-x125.db"),   # pass 54: PAPER trial (livec-twin + one change)
+  dict(id="trial-sqz1h", dir=OPS+"/trial-sqz1h", port=8107, kind="go", sup="grok-desk/trial-sqz1h/keep_alive.sh supervise", proc="bin/grokdesk-paper-trial run --config "+OPS+"/trial-sqz1h/desk.json", cyc=300, stuck=900, start=[OPS+"/trial-sqz1h/keep_alive.sh","start"], db="state/paper-trial-sqz1h.db"),   # pass 54: PAPER trial (livec-twin + one change)
++ dict(id="livec-router", dir=OPS+"/livec-router", port=8108, kind="go", sup="grok-desk/livec-router/keep_alive.sh supervise", proc="bin/grokdesk-livec-router run --config "+OPS+"/livec-router/desk.json", cyc=300, stuck=900, start=[OPS+"/livec-router/keep_alive.sh","start"], db="state/paper-livec-router.db"),   # Dec 9: PAPER trial livec-twin + signal router filter
+  dict(id="hf20x", dir=OPS+"/hf20x", port=8101, kind="go",    sup="grok-desk/hf20x/keep_alive.sh supervise", proc="bin/grokdesk-hf20x run --config "+OPS+"/hf20x/desk.json", cyc=300, stuck=900,  start=[OPS+"/hf20x/keep_alive.sh","start"], db="state/paper-hf20x.db"),
+ ]
+ def pdesks():

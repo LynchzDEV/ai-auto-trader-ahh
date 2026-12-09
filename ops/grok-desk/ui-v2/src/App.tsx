@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { LayoutGroup, MotionConfig, motion } from 'motion/react'
-import { History, LayoutGrid, LineChart } from 'lucide-react'
+import { History, LayoutGrid, LineChart, Workflow } from 'lucide-react'
 import { DeskDetail, DeskSwitcher } from '@/components/DeskDetail'
 import { Overview, useRanked } from '@/components/Overview'
 import { Versions } from '@/components/Versions'
+import { SignalRouter } from '@/components/SignalRouter'
 import { Spotlight } from '@/components/ui/spotlight'
 import { Dot, Segmented } from '@/components/ui/primitives'
 import { ago, longName, useSnapshot, type Snapshot } from '@/lib/data'
@@ -28,6 +29,7 @@ function TabBar({ route, deskId }: { route: Route; deskId: string }) {
     { k: 'all', href: '/grokdesk/all', label: 'Overview', Icon: LayoutGrid },
     { k: 'desk', href: '/grokdesk/' + encodeURIComponent(deskId), label: 'Desks', Icon: LineChart },
     { k: 'versions', href: '/grokdesk/versions', label: 'Versions', Icon: History },
+    { k: 'router', href: '/grokdesk/router', label: 'Router', Icon: Workflow },
   ]
   return (
     <nav className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.06] bg-zinc-950/80 backdrop-blur-xl">
@@ -61,13 +63,14 @@ export default function App() {
   const deskId = route.page === 'desk' ? route.id : lastDesk || ranked[0]?.id || 'main'
   useEffect(() => {
     const d = snap?.desks.find((x) => x.id === deskId)
-    document.title = route.page === 'versions' ? 'Versions · Paper desks' : route.page === 'desk' && d ? longName(d) + ' · Paper desks' : 'Paper desks'
+    document.title = route.page === 'router' ? 'Signal router · Paper desks' : route.page === 'versions' ? 'Versions · Paper desks' : route.page === 'desk' && d ? longName(d) + ' · Paper desks' : 'Paper desks'
   }, [route, snap, deskId])
   useEffect(() => {
     if (route.page === 'versions' && location.hash && snap) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView()
   }, [route, snap])
 
   const tree = dual ? 'dual' : 'phone'
+  if (route.page === 'router') return (<><SignalRouter />{!dual && <TabBar route={route} deskId={deskId} />}</>)
   if (dual) {
     const right = route.page === 'versions' ? 'versions' : 'desk'
     return (
@@ -87,7 +90,7 @@ export default function App() {
         <div className="pane-gap" />
         <main className="pane px-safe pt-safe">
           <header className="header-aura sticky top-0 z-20 -mx-4 flex items-center justify-between gap-3 bg-zinc-950/80 px-4 py-3 backdrop-blur-xl [&>*]:relative [&>*]:z-10">
-            <Segmented id="dual-tabs" value={right} options={[{ v: 'desk', label: 'Desk' }, { v: 'versions', label: 'Versions' }]} onChange={(v) => go(v === 'versions' ? '/grokdesk/versions' : '/grokdesk/' + encodeURIComponent(deskId))} />
+            <Segmented id="dual-tabs" value={right} options={[{ v: 'desk', label: 'Desk' }, { v: 'versions', label: 'Versions' }, { v: 'router', label: 'Signal router' }]} onChange={(v) => go(v === 'versions' ? '/grokdesk/versions' : v === 'router' ? '/grokdesk/router' : '/grokdesk/' + encodeURIComponent(deskId))} />
             <span className="text-[12px] text-zinc-600">paper only · read-only</span>
           </header>
           <div className="mx-auto max-w-4xl pb-10">

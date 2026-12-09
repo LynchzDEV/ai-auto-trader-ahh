@@ -5,7 +5,7 @@ import {
   AreaSeries, BaselineSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, TickMarkType, createChart, createSeriesMarkers,
   type IChartApi, type ISeriesApi, type SeriesType, type Time, type UTCTimestamp,
 } from 'lightweight-charts'
-import { activeCurve, baseOf, colorOf, curveFor, curveOf, fromChartTime, isn, shortName, toChartTime, uniq, type Desk, type Mode, type Pt, type Snapshot } from '@/lib/data'
+import { activeCurve, baseOf, colorOf, curveFor, curveOf, fromChartTime, isLive, isn, shortName, toChartTime, uniq, type Desk, type Mode, type Pt, type Snapshot } from '@/lib/data'
 
 export type Range = '24h' | '3d' | '1w' | 'all'
 export const RANGES: { v: Range; label: string }[] = [{ v: '24h', label: '24H' }, { v: '3d', label: '3D' }, { v: '1w', label: '1W' }, { v: 'all', label: 'All' }]
@@ -88,6 +88,9 @@ export const valueAt = (C: Pt[], t: number) => {
   return C[lo]
 }
 
+/** Real-money live-c line colour (red, like the REAL MONEY badge). */
+export const REAL_MONEY_COLOR = '#ef4444'
+
 /** Overview: every desk's % return on one chart. Flat/waiting desks are kept off the plot so they don't stack on 0%. */
 export function CompareChart({ snap, desks, range, goal, hidden, mode, onScrub, height = 260 }: { snap: Snapshot; mode: Mode; desks: Desk[]; range: Range; goal: boolean; hidden: Set<string>; onScrub: (t: number | null) => void; height?: number }) {
   const el = useRef<HTMLDivElement>(null), chart = useRef<IChartApi | null>(null), anchor = useRef<ISeriesApi<SeriesType> | null>(null), cb = useRef(onScrub)
@@ -95,7 +98,7 @@ export function CompareChart({ snap, desks, range, goal, hidden, mode, onScrub, 
   const lines = useMemo(() => desks.filter((d) => !d.error && d.account && !hidden.has(d.id)).map((d) => {
     const i = desks.indexOf(d), b = baseOf(d)
     const data = uniq(clip(activeCurve(d, snap.pushed_at, mode), range).map((p) => ({ time: toChartTime(p.t), value: 100 * (p.equity / b - 1) })))
-    return { d, color: colorOf(d, i), data }
+    return { d, color: isLive(d) ? REAL_MONEY_COLOR : colorOf(d, i), live: isLive(d), data }
   }).filter((l) => l.data.length >= 2), [desks, snap, range, hidden, mode])
   useEffect(() => {
     if (!el.current) return
@@ -132,9 +135,10 @@ export function CompareChart({ snap, desks, range, goal, hidden, mode, onScrub, 
     zero.setData([{ time: t0 as UTCTimestamp, value: 0 }, { time: t1 as UTCTimestamp, value: 0 }])
     anchor.current = zero
     if (goal) zero.createPriceLine({ price: 100, color: '#fbbf24', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true, title: 'goal' })
-    lines.forEach((l) => {
+    // Paper desks first, the real-money live-c line last so it is drawn on top.
+    ;[...lines.filter((l) => !l.live), ...lines.filter((l) => l.live)].forEach((l) => {
       const s = c.addSeries(LineSeries, {
-        color: l.color, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 4,
+        color: l.color, lineWidth: l.live ? 3 : 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 4,
         priceFormat: fmt, autoscaleInfoProvider: scale,
       })
       s.setData(l.data.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })))
