@@ -96,8 +96,12 @@ type Caps struct {
 
 // ScannerConfig mirrors Palm's smart_find: OI-aware ranking of volatile USDT perps.
 type ScannerConfig struct {
-	Enabled          bool     `json:"enabled"`
-	RefreshMins      int      `json:"refresh_mins"`
+	Enabled     bool `json:"enabled"`
+	RefreshMins int  `json:"refresh_mins"`
+	// RerankMins > 0 re-ranks the scanner at every cycle that is at least RerankMins old (one ticker call), so a coin that
+	// just crossed the 24h volume / range cut is judged within one cycle instead of waiting for the next 15m close
+	// (entry-gap fix, SOMI 2026-12-08). 0 keeps the old schedule (15m close + 5m, else RefreshMins).
+	RerankMins       int      `json:"rerank_mins,omitempty"`
 	TopN             int      `json:"top_n"`
 	OIPrefilter      int      `json:"oi_prefilter"`
 	MinQuoteVolUSD   float64  `json:"min_quote_volume_usd"`
@@ -106,6 +110,9 @@ type ScannerConfig struct {
 	MaxRequestSymbol int      `json:"max_request_symbols"`
 	// ScoreMode "plain": rank by 0.5*range24 + 0.3*|chg24| + 3*log10(qv24/1e6), no clamps and no OI (matches the backtest universe).
 	ScoreMode string `json:"score_mode"`
+	// OrderExchangeOnly: when the runner has an order exchange with fewer coins (testnet), rank only
+	// coins tradable there. Off keeps the full production ranking (same coins as the paper desk).
+	OrderExchangeOnly bool `json:"order_exchange_only,omitempty"`
 }
 
 // Config is the desk file (desk.json).
@@ -128,6 +135,9 @@ type Config struct {
 	Scanner            ScannerConfig `json:"scanner"`
 	Rules              RulesConfig   `json:"rules"`
 	Caps               Caps          `json:"caps"`
+	Live               LiveConfig    `json:"live"`
+	Mirror             MirrorConfig  `json:"mirror"`
+	Realism            RealismConfig `json:"realism"`
 	// SettingsDefaults overrides the settings derived from the strategy file (same keys as Settings).
 	SettingsDefaults map[string]json.RawMessage `json:"settings_defaults"`
 
@@ -245,6 +255,8 @@ func LoadConfig(path string) (*Config, error) {
 	def(&k.MinSLPctFloor, 0.5)
 	def(&k.MaxTPPct, 100)
 	defI(&k.MaxDecisionTTLMins, 30)
+	cfg.Live.normalize()
+	cfg.Realism.normalize()
 	return cfg, nil
 }
 

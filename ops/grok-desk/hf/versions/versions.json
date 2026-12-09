@@ -58,8 +58,24 @@
    "config_hash": "633f4907a1cc",
    "started_ms": 1796378596607,
    "start_equity": 1000.0,
+   "ended_ms": 1796437127173,
+   "note": "reset to 1000 USDT, empty history (Palm 17:02): the doubling run",
+   "end_equity": 1118.24,
+   "trades": 9,
+   "net_pnl": 118.96,
+   "win_rate_pct": 33.3,
+   "fees": 2.45,
+   "max_drawdown_pct": 11.12
+  },
+  {
+   "n": 5,
+   "name": "wick_v4_aggr_3pct_at22",
+   "config_name": "wick_v4_aggr_3pct_at22",
+   "config_hash": "3a336e395067",
+   "started_ms": 1796437127173,
+   "start_equity": 1118.24,
    "ended_ms": null,
-   "note": "reset to 1000 USDT, empty history (Palm 17:02): the doubling run"
+   "note": "auto: desk.json changed"
   }
  ]
 }

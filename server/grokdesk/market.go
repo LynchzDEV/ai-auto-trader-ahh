@@ -30,6 +30,18 @@ type Market struct {
 	binDownUntil time.Time
 }
 
+// marketTransport pings idle HTTP/2 connections so a silently dead connection to
+// www.binance.com is closed after ~25s instead of every request on it timing out
+// (Dec 8 2026: livec-twin roll scans stalled 11-15 min with all calls hung on one h2 conn).
+var marketTransport = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 10 * time.Second, WriteByteTimeout: 15 * time.Second}
+	t.ResponseHeaderTimeout = 20 * time.Second
+	return t
+}()
+
+var marketHTTP = &http.Client{Timeout: 30 * time.Second, Transport: marketTransport}
+
 func (m *Market) note(k, v string) {
 	if m.Sources == nil {
 		m.Sources = map[string]string{}
@@ -54,7 +66,7 @@ func (m *Market) get(ctx context.Context, path string, q url.Values, out any) er
 	}
 	cl := m.HTTP
 	if cl == nil {
-		cl = &http.Client{Timeout: 30 * time.Second}
+		cl = marketHTTP
 	}
 	u := m.Base + path
 	if len(q) > 0 {
@@ -82,7 +94,15 @@ func (m *Market) get(ctx context.Context, path string, q url.Values, out any) er
 		resp, err := cl.Do(req)
 		if err != nil {
 			last = err
+			if cl == marketHTTP {
+				marketTransport.CloseIdleConnections() // drop a dead pooled conn before the retry
+			}
 			continue
+		}
+		if isBin {
+			if w, err := strconv.ParseInt(resp.Header.Get("X-Mbx-Used-Weight-1m"), 10, 64); err == nil {
+				binUsedWeight.Store(w)
+			}
 		}
 		body, rerr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 		resp.Body.Close()
@@ -146,8 +166,9 @@ func (m *Market) binPremium(ctx context.Context) (map[string]Premium, error) {
 		return nil, err
 	}
 	out := make(map[string]Premium, len(rows))
+	set := tradableSet()
 	for _, r := range rows {
-		if strings.Contains(r.Symbol, "_") {
+		if strings.Contains(r.Symbol, "_") || (set != nil && !set[r.Symbol]) {
 			continue
 		}
 		mk, _ := strconv.ParseFloat(r.Mark, 64)
@@ -181,7 +202,11 @@ func (m *Market) binTickers(ctx context.Context) ([]Ticker, error) {
 		return nil, err
 	}
 	out := make([]Ticker, 0, len(rows))
+	set := tradableSet()
 	for _, r := range rows {
+		if set != nil && !set[r.Symbol] {
+			continue
+		}
 		t := Ticker{Symbol: r.Symbol}
 		t.Last, _ = strconv.ParseFloat(r.Last, 64)
 		t.ChangePct, _ = strconv.ParseFloat(r.Chg, 64)

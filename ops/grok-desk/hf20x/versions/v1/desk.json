@@ -1,0 +1,137 @@
+{
+  "name": "grok-hf20x",
+  "strategy_file": "palm-strategy.json",
+  "db_path": "state/paper-hf20x.db",
+  "kill_file": "state/KILL",
+  "initial_equity": 1000,
+  "fee_bps": 4,
+  "slippage_bps": 8,
+  "cycle_minutes": 5,
+  "cycle_delay_sec": 3,
+  "decision_ttl_mins": 12,
+  "accept_prev_requests": 1,
+  "min_liquidity_usd": 3000000,
+  "seeds": [
+    "FHEUSDT",
+    "IPUSDT",
+    "FRAXUSDT",
+    "FARTCOINUSDT"
+  ],
+  "scanner": {
+    "enabled": true,
+    "refresh_mins": 60,
+    "top_n": 10,
+    "oi_prefilter": 30,
+    "min_quote_volume_usd": 10000000,
+    "seed_rank_limit": 30,
+    "exclude_symbols": [
+      "USDCUSDT",
+      "BTCDOMUSDT"
+    ],
+    "max_request_symbols": 18,
+    "score_mode": "plain"
+  },
+  "caps": {
+    "max_leverage": 20,
+    "max_position_pct": 50,
+    "max_positions": 6,
+    "max_risk_per_trade_pct": 25,
+    "daily_loss_pct": 20,
+    "max_drawdown_pct": 60,
+    "min_sl_pct_floor": 0.5,
+    "max_tp_pct": 100,
+    "max_decision_ttl_mins": 30
+  },
+  "settings_defaults": {
+    "max_positions": 6,
+    "max_leverage": 20,
+    "max_position_pct": 50,
+    "max_risk_per_trade_pct": 25,
+    "min_risk_reward": 2,
+    "min_confidence": 60,
+    "safety_penalty_scale": 0.5,
+    "min_sl_pct": 0.5,
+    "max_sl_pct": 8,
+    "min_tp_pct": 0.5,
+    "guaranteed_profit": false,
+    "signal_confirmation": false,
+    "entry_safety_checks": false,
+    "default_trailing_stop": false,
+    "drawdown_close_threshold_pct": 100,
+    "min_profit_for_drawdown_roe_pct": 100000,
+    "max_hold_duration": false,
+    "noise_zone_protection": false
+  },
+  "rules": {
+    "enabled": true,
+    "name": "wick_v4_aggr_3pct_at22_lev10_20",
+    "risk_pct": 3.0,
+    "max_margin_pct": 15,
+    "min_bars": 220,
+    "top_n": 10,
+    "legs": [
+      {
+        "name": "A_wick_fade",
+        "side": "both",
+        "wick_atr": 2.5,
+        "vol_ratio": 4,
+        "rsi_offset": 5,
+        "sl_atr": 3,
+        "rr": 4,
+        "trail_act_r": 0,
+        "trail_dist_r": 0,
+        "hold_mins": 1440,
+        "interval": "15m",
+        "risk_pct": 3.0
+      },
+      {
+        "name": "B_long_wick",
+        "side": "long",
+        "wick_atr": 1.5,
+        "vol_ratio": 2,
+        "rsi_offset": 10,
+        "sl_atr": 3,
+        "rr": 0,
+        "trail_act_r": 1,
+        "trail_dist_r": 0.7,
+        "hold_mins": 240,
+        "interval": "15m",
+        "risk_pct": 3.0,
+        "top_n": 10
+      },
+      {
+        "name": "A_wick_fade_1h",
+        "side": "both",
+        "wick_atr": 2.5,
+        "vol_ratio": 4,
+        "rsi_offset": 5,
+        "sl_atr": 3,
+        "rr": 4,
+        "trail_act_r": 0,
+        "trail_dist_r": 0,
+        "hold_mins": 1440,
+        "interval": "1h",
+        "risk_pct": 2.0,
+        "min_bars": 100,
+        "top_n": 10
+      }
+    ],
+    "max_open": {
+      "15m": 4,
+      "1h": 4
+    },
+    "stale_secs": {
+      "15m": 330,
+      "1h": 600
+    },
+    "scan_at_close": true,
+    "btc_trend_size": {
+      "enabled": true,
+      "side": "short",
+      "lookback_days": 7,
+      "up": 1.5,
+      "down": 0.5
+    },
+    "min_leverage": 10
+  }
+}

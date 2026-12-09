@@ -1,47 +1,126 @@
 {
- "_doc": "Desks shown on the web page. Each entry automatically gets a detail page at /grokdesk/<id>, plus a row on /grokdesk/all and /grokdesk/versions. To add a desk: append {id, label, config (relative to grok-desk/), port (free 127.0.0.1 port), versions (dir with versions.json or null), color}, then run cf-worker/run.sh stop && cf-worker/run.sh start. Do not use id all, versions or api. run.sh starts a read-only UI server for each entry; the pusher sends all of them. No Worker redeploy is needed for a new desk. Entries with self_served=true (pdesk desks desk4/desk5) serve their own snapshot on their port; run.sh does not start a grokdesk-ui server for them.",
- "desks": [
-  {
-   "id": "main",
-   "label": "Main desk (wick v3, 1.5%)",
-   "config": "desk.json",
-   "port": 8088,
-   "versions": null,
-   "color": "#60a5fa"
-  },
-  {
-   "id": "hf",
-   "label": "HF desk (wick v3, 3% doubling run)",
-   "config": "hf/desk.json",
-   "port": 8089,
-   "versions": "hf/versions",
-   "color": "#34d399"
-  },
-  {
-   "id": "fast",
-   "label": "Fast desk (high-freq, high-risk)",
-   "config": "fast/desk.json",
-   "port": 8090,
-   "versions": "fast/versions",
-   "color": "#f472b6"
-  },
-  {
-   "id": "desk4",
-   "label": "Desk 4: cascade fade (r8, 3%)",
-   "config": "desk4/desk.json",
-   "port": 8091,
-   "versions": "desk4/versions",
-   "color": "#fbbf24",
-   "self_served": true
-  },
-  {
-   "id": "desk5",
-   "label": "Desk 5: pump fade (r8, frequent, 2%)",
-   "config": "desk5/desk.json",
-   "port": 8092,
-   "versions": "desk5/versions",
-   "color": "#a78bfa",
-   "self_served": true
-  }
- ]
+  "_doc": "Desks shown on the web page. Each entry automatically gets a detail page at /grokdesk/<id>, plus a row on /grokdesk/all and /grokdesk/versions. To add a desk: append {id, label, config (relative to grok-desk/), port (free 127.0.0.1 port), versions (dir with versions.json or null), color}, then run cf-worker/run.sh stop && cf-worker/run.sh start. Do not use id all, versions or api. run.sh starts a read-only UI server for each entry; the pusher sends all of them. No Worker redeploy is needed for a new desk. Entries with self_served=true (pdesk desks desk4/desk5) serve their own snapshot on their port; run.sh does not start a grokdesk-ui server for them.",
+  "desks": [
+    {
+      "id": "main",
+      "label": "Main (1.5% risk)",
+      "config": "desk.json",
+      "port": 8088,
+      "versions": null,
+      "color": "#60a5fa"
+    },
+    {
+      "id": "hf",
+      "label": "High Risk (3%)",
+      "config": "hf/desk.json",
+      "port": 8089,
+      "versions": "hf/versions",
+      "color": "#34d399"
+    },
+    {
+      "id": "hf20x",
+      "label": "High Risk (3%) 10-20x",
+      "config": "hf20x/desk.json",
+      "port": 8101,
+      "versions": "hf20x/versions",
+      "color": "#2dd4bf"
+    },
+    {
+      "id": "fast",
+      "label": "High Risk + Frequent (wide)",
+      "config": "fast/desk.json",
+      "port": 8090,
+      "versions": "fast/versions",
+      "color": "#f472b6"
+    },
+    {
+      "id": "w5",
+      "label": "High Risk + Frequent (tight)",
+      "config": "w5/desk.json",
+      "port": 8098,
+      "versions": "w5/versions",
+      "color": "#e5e7eb"
+    },
+    {
+      "id": "desk4",
+      "label": "Test: Cascade Fade",
+      "config": "desk4/desk.json",
+      "port": 8091,
+      "versions": "desk4/versions",
+      "color": "#fbbf24",
+      "self_served": true
+    },
+    {
+      "id": "desk5",
+      "label": "Test: Pump Fade",
+      "config": "desk5/desk.json",
+      "port": 8092,
+      "versions": "desk5/versions",
+      "color": "#a78bfa",
+      "self_served": true
+    },
+    {
+      "id": "desk6",
+      "label": "Test: Minute Wick",
+      "config": "desk6/desk.json",
+      "port": 8093,
+      "versions": "desk6/versions",
+      "color": "#22d3ee",
+      "self_served": true
+    },
+    {
+      "id": "desk7",
+      "label": "Test: Minute + Long Wick",
+      "config": "desk7/desk.json",
+      "port": 8094,
+      "versions": "desk7/versions",
+      "color": "#f87171",
+      "self_served": true
+    },
+    {
+      "id": "desk8",
+      "label": "Test: Minute Wick 2.75%",
+      "config": "desk8/desk.json",
+      "port": 8095,
+      "versions": "desk8/versions",
+      "color": "#a3e635",
+      "self_served": true
+    },
+    {
+      "id": "desk9",
+      "label": "Test: Pump Fade BTC-Sized",
+      "config": "desk9/desk.json",
+      "port": 8096,
+      "versions": "desk9/versions",
+      "color": "#fb923c",
+      "self_served": true
+    },
+    {
+      "id": "desk10",
+      "label": "Test: Cascade Short",
+      "config": "desk10/desk.json",
+      "port": 8097,
+      "versions": "desk10/versions",
+      "color": "#e879f9",
+      "self_served": true
+    },
+    {
+      "id": "livec-twin",
+      "label": "Paper: live-c twin (real fills)",
+      "config": "livec-twin/desk.json",
+      "port": 8102,
+      "versions": "livec-twin/versions",
+      "color": "#fcd34d"
+    },
+    {
+      "id": "live-c",
+      "label": "REAL: H+F mirror + strict 2x (testnet)",
+      "config": "live-c/live-c.json",
+      "port": 8100,
+      "versions": null,
+      "color": "#f59e0b",
+      "self_served": true,
+      "kind": "live"
+    }
+  ]
 }

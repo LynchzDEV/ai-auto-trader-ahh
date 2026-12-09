@@ -5,7 +5,7 @@ import {
   AreaSeries, BaselineSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, TickMarkType, createChart, createSeriesMarkers,
   type IChartApi, type ISeriesApi, type SeriesType, type Time, type UTCTimestamp,
 } from 'lightweight-charts'
-import { activeCurve, baseOf, colorOf, curveOf, fromChartTime, isn, shortName, toChartTime, uniq, type Desk, type Pt, type Snapshot } from '@/lib/data'
+import { activeCurve, baseOf, colorOf, curveFor, curveOf, fromChartTime, isn, shortName, toChartTime, uniq, type Desk, type Mode, type Pt, type Snapshot } from '@/lib/data'
 
 export type Range = '24h' | '3d' | '1w' | 'all'
 export const RANGES: { v: Range; label: string }[] = [{ v: '24h', label: '24H' }, { v: '3d', label: '3D' }, { v: '1w', label: '1W' }, { v: 'all', label: 'All' }]
@@ -89,14 +89,14 @@ export const valueAt = (C: Pt[], t: number) => {
 }
 
 /** Overview: every desk's % return on one chart. Flat/waiting desks are kept off the plot so they don't stack on 0%. */
-export function CompareChart({ snap, desks, range, goal, hidden, onScrub, height = 260 }: { snap: Snapshot; desks: Desk[]; range: Range; goal: boolean; hidden: Set<string>; onScrub: (t: number | null) => void; height?: number }) {
+export function CompareChart({ snap, desks, range, goal, hidden, mode, onScrub, height = 260 }: { snap: Snapshot; mode: Mode; desks: Desk[]; range: Range; goal: boolean; hidden: Set<string>; onScrub: (t: number | null) => void; height?: number }) {
   const el = useRef<HTMLDivElement>(null), chart = useRef<IChartApi | null>(null), anchor = useRef<ISeriesApi<SeriesType> | null>(null), cb = useRef(onScrub)
   cb.current = onScrub
   const lines = useMemo(() => desks.filter((d) => !d.error && d.account && !hidden.has(d.id)).map((d) => {
     const i = desks.indexOf(d), b = baseOf(d)
-    const data = uniq(clip(activeCurve(d, snap.pushed_at), range).map((p) => ({ time: toChartTime(p.t), value: 100 * (p.equity / b - 1) })))
+    const data = uniq(clip(activeCurve(d, snap.pushed_at, mode), range).map((p) => ({ time: toChartTime(p.t), value: 100 * (p.equity / b - 1) })))
     return { d, color: colorOf(d, i), data }
-  }).filter((l) => l.data.length >= 2), [desks, snap, range, hidden])
+  }).filter((l) => l.data.length >= 2), [desks, snap, range, hidden, mode])
   useEffect(() => {
     if (!el.current) return
     // Extra bottom margin so the lowest price label is not clipped (the old forced -1%/-5% scale caused a cut-off "-2.5%").
@@ -146,12 +146,12 @@ export function CompareChart({ snap, desks, range, goal, hidden, onScrub, height
 }
 
 /** Desk: equity as a baseline area (green above the start, red below), trade markers, drawdown pane, per-trade bars pane. */
-export function EquityChart({ desk, snap, range, onScrub, height = 340 }: { desk: Desk; snap: Snapshot; range: Range; onScrub: (t: number | null) => void; height?: number }) {
+export function EquityChart({ desk, snap, range, mode, onScrub, height = 340 }: { desk: Desk; snap: Snapshot; mode: Mode; range: Range; onScrub: (t: number | null) => void; height?: number }) {
   const el = useRef<HTMLDivElement>(null), chart = useRef<IChartApi | null>(null), anchor = useRef<ISeriesApi<SeriesType> | null>(null), cb = useRef(onScrub)
   cb.current = onScrub
   const b = baseOf(desk)
   const model = useMemo(() => {
-    const all = curveOf(desk, snap.pushed_at), C = clip(all, range)
+    const all = curveFor(desk, snap.pushed_at, mode), C = clip(all, range)
     const from = C.length ? C[0].t : 0
     const eq = uniq(C.map((p) => ({ time: toChartTime(p.t), value: p.equity })))
     let peak = -Infinity
@@ -162,7 +162,7 @@ export function EquityChart({ desk, snap, range, onScrub, height = 340 }: { desk
     const near = (x: number) => { let best = times[0]; for (const y of times) if (Math.abs(y - x) < Math.abs(best - x)) best = y; return best }
     const marks = times.length ? T.map((t) => ({ time: near(toChartTime(t.close_time)) as UTCTimestamp, position: (t.net_pnl >= 0 ? 'belowBar' : 'aboveBar') as 'aboveBar' | 'belowBar', shape: (t.net_pnl >= 0 ? 'arrowUp' : 'arrowDown') as 'arrowUp' | 'arrowDown', size: 0.7, color: t.net_pnl >= 0 ? '#bbf7d0' : '#fca5a5' })).sort((a, b2) => a.time - b2.time) : []
     return { eq, dd, bars, marks }
-  }, [desk, snap, range])
+  }, [desk, snap, range, mode])
   useEffect(() => {
     if (!el.current) return
     chart.current = base(el.current)

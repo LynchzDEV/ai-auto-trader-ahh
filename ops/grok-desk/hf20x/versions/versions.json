@@ -1,0 +1,14 @@
+{
+ "versions": [
+  {
+   "n": 1,
+   "name": "hf20x run 1",
+   "config_name": "wick_v4_aggr_3pct_at22_lev10_20",
+   "config_hash": "07fc954d43c0",
+   "started_ms": 1796691122445,
+   "start_equity": 1000.0,
+   "ended_ms": null,
+   "note": "H+F (hf) clone, leverage 10-20x (rules.min_leverage 10, max 20), same margin as hf, 1000 USDT paper"
+  }
+ ]
+}

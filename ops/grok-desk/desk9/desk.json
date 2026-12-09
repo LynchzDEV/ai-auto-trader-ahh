@@ -1,0 +1,62 @@
+{
+  "name": "grok-desk9",
+  "title": "Pump Fade BTC-Sized",
+  "summary": "Desk 5's pump fade (shorts hot top-10 coins up >= 15% in 24h after RSI(15m) >= 75, on a bearish 15m close in its lower third; stop 3 ATR, 3R, 12h) with the risk sized by BTC's 7-day trend at the last closed hour: base 2.0% x1.5 when BTC 7d return > 0, x0.5 when <= 0. Backtest (NOT live; AT-19, 0.24% round trip + funding, rule found after looking at both halves): Apr-Jun -35% vs desk5 -38%; Jul-Nov +277% vs +20%, max DD 49% vs 55%, adds R in 7 of 8 months, holds at 2x costs. A paper A/B of desk5, which is unchanged. BTC 7d return and the multiplier are logged on every signal and trade.",
+  "paper_only": true,
+  "initial_equity": 150,
+  "port": 8096,
+  "universe": {
+    "rank": "hot",
+    "top_n": 10
+  },
+  "strategy": {
+    "kind": "pump_fade",
+    "params": {
+      "p": 0.15,
+      "rsi": 75,
+      "uw": 0,
+      "ksl": 3,
+      "rr": 3,
+      "hold_mins": 720,
+      "min_bars": 220
+    }
+  },
+  "rules": {
+    "name": "at19_pump_fade_btc7d_sized",
+    "legs": [
+      {
+        "name": "pump_fade_15m (24h >=+15%, RSI>=75 then bearish close; short, stop 3 ATR, 3R, 12h) risk x1.5 if BTC 7d return > 0 else x0.5"
+      }
+    ]
+  },
+  "risk_pct": 2.0,
+  "max_positions": 6,
+  "max_notional_x": 5,
+  "max_leverage": 20,
+  "daily_loss_halt_pct": 20,
+  "kill_drawdown_pct": 60,
+  "stale_secs": 330,
+  "btc_trend_size": {
+    "lookback_h": 168,
+    "thr": 0.0,
+    "hi": 1.5,
+    "lo": 0.5
+  },
+  "meta_score": {},
+  "kcache": true,
+  "realism": {
+    "enabled": true,
+    "taker_fee_bps": 5,
+    "maker_fee_bps": 2,
+    "entry_slip_bps": 0,
+    "stop_slip_bps": 25,
+    "exit_slip_bps": 5,
+    "tp_through_bps": 2,
+    "exchange_rules": true,
+    "capital_cap_usdt": 150,
+    "free_margin_pct": 15,
+    "max_leverage": 10,
+    "min_notional_buffer": 1.02,
+    "since": "2026-12-08 19:37 ICT"
+  }
+}

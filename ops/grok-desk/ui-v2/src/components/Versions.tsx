@@ -1,5 +1,6 @@
 import { ChevronDown } from 'lucide-react'
 import { Card, Dot } from '@/components/ui/primitives'
+import { DeskName } from '@/components/DeskName'
 import { colorOf, freshOf, isn, longName, nf, sgn, tone, when, type Snapshot, type Version } from '@/lib/data'
 import { onLink } from '@/lib/router'
 import { cn } from '@/lib/utils'
@@ -30,14 +31,14 @@ function Past({ v }: { v: Version }) {
 export function Versions({ snap, now }: { snap: Snapshot; now: number }) {
   return (
     <div className="space-y-3">
-      <p className="px-1 pt-1 text-[13px] text-zinc-500">Each reset to 1,000 USDT or redeploy starts a new numbered version. Past versions keep their trades.</p>
+      <p className="px-1 pt-1 text-[13px] text-zinc-500">Each reset or redeploy starts a new numbered version. Past versions keep their trades.</p>
       {snap.desks.map((d, i) => {
         const V = d.version || {}, f = freshOf(d, snap, now)
         return (
           <Card key={d.id} id={d.id} className="scroll-mt-20 overflow-hidden">
             <a href={'/grokdesk/' + encodeURIComponent(d.id)} onClick={onLink} className="flex min-h-12 items-center gap-2 px-4 pt-3">
               <span className="size-2.5 rounded-full" style={{ background: colorOf(d, i) }} />
-              <span className="truncate text-[15px] font-semibold">{longName(d)}</span>
+              <DeskName d={d} className="text-[15px] font-semibold" />
               <Dot live={f.live} className="ml-1" />
             </a>
             {d.error ? <div className="px-4 pb-4 text-sm text-zinc-500">No data ({d.error}).</div> : (

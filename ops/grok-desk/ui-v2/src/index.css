@@ -65,3 +65,30 @@ body { @apply text-zinc-100 antialiased font-sans; font-variant-numeric: tabular
 @media (prefers-reduced-motion: reduce) {
   .header-aura::before, .pulse-new, .animate-spotlight { animation: none !important; }
 }
+
+/* Last-5-coins scan ticker (paused when the user asks for less motion). */
+@keyframes scan-marquee {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-50%, 0, 0); }
+}
+@keyframes scan-dot-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.8); }
+}
+.scan-marquee {
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+}
+.scan-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: scan-marquee 28s linear infinite;
+  will-change: transform;
+}
+.scan-dot-fresh { background: #34d399; animation: scan-dot-pulse 1.6s ease-in-out infinite; }
+.scan-dot-stale { background: #fbbf24; }
+.scan-dot-old { background: #f87171; }
+@media (prefers-reduced-motion: reduce) {
+  .scan-marquee-track, .scan-dot-fresh { animation: none !important; }
+}

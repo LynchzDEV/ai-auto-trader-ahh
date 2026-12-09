@@ -46,6 +46,9 @@ func (m *Market) gateKlines(ctx context.Context, sym, interval string, limit int
 	if !ok {
 		return nil, fmt.Errorf("no gate mapping for %s", sym)
 	}
+	if !strictTradable(sym) {
+		return nil, notTradableErr(sym)
+	}
 	var rows []struct {
 		T   int64  `json:"t"`
 		O   string `json:"o"`
@@ -119,6 +122,9 @@ func (m *Market) gatePremium(ctx context.Context) (map[string]Premium, error) {
 			continue
 		}
 		sym := sym2(r.Contract)
+		if !strictTradable(sym) {
+			continue
+		}
 		nf := m.next[sym]
 		if nf <= time.Now().UnixMilli() {
 			nf = nextFundingBoundary(time.Now())
@@ -136,6 +142,9 @@ func (m *Market) gateTickerList(ctx context.Context) ([]Ticker, error) {
 	var out []Ticker
 	for _, r := range rows {
 		if !strings.HasSuffix(r.Contract, "_USDT") {
+			continue
+		}
+		if !strictTradable(sym2(r.Contract)) {
 			continue
 		}
 		t := Ticker{Symbol: sym2(r.Contract)}
@@ -157,6 +166,9 @@ func (m *Market) gateOIHist(ctx context.Context, sym string) ([]float64, int64, 
 	c, ok := gateContract(sym)
 	if !ok {
 		return nil, 0, fmt.Errorf("no gate mapping for %s", sym)
+	}
+	if !strictTradable(sym) {
+		return nil, 0, notTradableErr(sym)
 	}
 	var rows []struct {
 		Time int64   `json:"time"`

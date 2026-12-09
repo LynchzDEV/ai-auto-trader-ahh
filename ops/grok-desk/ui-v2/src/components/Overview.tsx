@@ -5,13 +5,15 @@ import { CompareChart, RANGES, valueAt, type Range } from '@/components/charts'
 import { Sparkline } from '@/components/charts'
 import { BorderBeam } from '@/components/ui/border-beam'
 import { Badge, Card, Dot, Progress, Segmented, SectionTitle } from '@/components/ui/primitives'
-import { baseOf, colorOf, curveOf, firstActivity, freshOf, isWaiting, maxDD, nf, pctOf, sgn, shortName, tone, type Desk, type Snapshot } from '@/lib/data'
+import { DeskName } from '@/components/DeskName'
+import { MODES, baseOf, colorOf, curveFor, curveOf, firstActivity, freshOf, isLive, isWaiting, liveDesks, liveModeOf, maxDD, nf, paperDesks, pctNow, pctOf, sgn, shortName, tone, useEquityMode, type Desk, type Snapshot } from '@/lib/data'
+import { ScanTicker } from '@/components/ScanTicker'
 import { onLink } from '@/lib/router'
 import { cn } from '@/lib/utils'
 
 export function useRanked(snap: Snapshot) {
   return useMemo(() => {
-    const ok = snap.desks.filter((d) => !d.error && d.account)
+    const ok = paperDesks(snap.desks).filter((d) => !d.error && d.account)
     return [...ok].sort((a, b) => (pctOf(b) ?? -1e9) - (pctOf(a) ?? -1e9))
   }, [snap])
 }
@@ -50,6 +52,7 @@ export function RaceChart({ snap, compact }: { snap: Snapshot; compact?: boolean
   const [goal, setGoal] = useState(false)
   const [hidden, setHidden] = useState<Set<string>>(new Set())
   const [scrubT, setScrubT] = useState<number | null>(null)
+  const [mode, setMode] = useEquityMode()
   const ranked = useRanked(snap)
   return (
     <Card className="@container overflow-hidden">
@@ -62,9 +65,10 @@ export function RaceChart({ snap, compact }: { snap: Snapshot; compact?: boolean
           {goal ? 'Fit' : 'Show goal'}
         </button>
       </div>
+      <div className="px-3 pt-3"><Segmented id="race-mode" value={mode} options={MODES} onChange={setMode} className="w-full justify-between" /></div>
       <div className="mt-2">
         <ChartReveal>
-          <CompareChart snap={snap} desks={snap.desks} range={range} goal={goal} hidden={hidden} onScrub={setScrubT} height={compact ? 230 : 280} />
+          <CompareChart snap={snap} desks={paperDesks(snap.desks)} range={range} mode={mode} goal={goal} hidden={hidden} onScrub={setScrubT} height={compact ? 230 : 280} />
         </ChartReveal>
       </div>
       <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 px-2 pb-3 pt-2 @lg:grid-cols-3 @3xl:grid-cols-4">
@@ -76,15 +80,15 @@ export function RaceChart({ snap, compact }: { snap: Snapshot; compact?: boolean
             const tooEarly = scrubT != null && act != null && scrubT < act
             if (tooEarly) { label = '—'; cls = 'text-zinc-500' }
             else {
-              const v = scrubT == null ? pctOf(d) : (() => { const p = valueAt(curveOf(d, snap.pushed_at), scrubT); return p ? 100 * (p.equity / baseOf(d) - 1) : null })()
-              label = sgn(v, 1, '%'); cls = tone(v)
+              const v = scrubT == null ? pctNow(d, mode) : (() => { const p = valueAt(curveFor(d, snap.pushed_at, mode), scrubT); return p ? 100 * (p.equity / baseOf(d) - 1) : null })()
+              label = sgn(v, 2, '%'); cls = tone(v)
             }
           }
           return (
             <button key={d.id} onClick={() => { const n = new Set(hidden); if (off) n.delete(d.id); else n.add(d.id); setHidden(n) }}
               className={cn('flex min-h-10 w-full items-center gap-2 rounded-lg px-2 text-[13px] transition-opacity active:bg-white/5', off && 'opacity-40')}>
               <span className="size-2 shrink-0 rounded-full" style={{ background: colorOf(d, i) }} />
-              <span className="min-w-0 flex-1 truncate text-left text-zinc-300">{shortName(d)}</span>
+              <DeskName d={d} className="min-w-0 flex-1 text-left text-zinc-300" />
               <span className={cn('num shrink-0 font-medium tabular-nums', cls)}>{label}</span>
             </button>
           )
@@ -104,7 +108,7 @@ export function DeskCard({ d, snap, now, leader, i, pulse, delay = 0 }: { d: Des
       {leader && <BorderBeam size={90} duration={7} colorFrom="#34d399" colorTo="#8b9dff" borderWidth={1.5} />}
       <div className="flex items-center gap-2">
         <span className="size-2.5 rounded-full" style={{ background: colorOf(d, i) }} />
-        <motion.span layoutId={'desk-name-' + d.id} className="truncate text-[15px] font-semibold">{shortName(d)}</motion.span>
+        <DeskName d={d} className="text-[15px] font-semibold" />
         {leader && <Badge className="bg-emerald-400/10 text-emerald-300">Leading</Badge>}
         {f.flag && <Badge tone="bad">{f.flag}</Badge>}
         <span className="ml-auto"><Dot live={f.live} /></span>
@@ -119,6 +123,7 @@ export function DeskCard({ d, snap, now, leader, i, pulse, delay = 0 }: { d: Des
         <span>{nf(Math.max(0, p || 0), 1)}% to goal</span>
         <span className="num">{a.open_positions ?? 0} open · {a.closed_trades ?? 0} trades · DD {nf(maxDD(d), 1)}%</span>
       </div>
+      <ScanTicker d={d} now={now} className="mt-2" />
     </motion.a>
   )
 }
@@ -128,16 +133,17 @@ export function DeskRow({ d, snap, now, rank, i, active, pulse, delay = 0 }: { d
   return (
     <motion.a href={'/grokdesk/' + encodeURIComponent(d.id)} onClick={onLink} aria-current={active ? 'page' : undefined}
       initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, delay, ease: [0.16, 1, 0.3, 1] }}
-      className={cn('flex min-h-16 items-center gap-3 rounded-xl px-3 py-2.5 transition-colors active:bg-white/5', active ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]', pulse && 'pulse-new')}>
+      className={cn('flex min-h-16 items-start gap-3 rounded-xl px-3 py-2.5 transition-colors active:bg-white/5', active ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]', pulse && 'pulse-new')}>
       <span className="num w-4 text-center text-[13px] text-zinc-500">{rank}</span>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="size-2 rounded-full" style={{ background: colorOf(d, i) }} />
-          <motion.span layoutId={active ? 'desk-name-' + d.id : undefined} className="truncate text-[15px] font-medium">{shortName(d)}</motion.span>
+          <DeskName d={d} className="text-[15px] font-medium" />
           <Dot live={f.live} className="ml-0.5" />
           {f.flag && <Badge tone="bad">{f.flag}</Badge>}
         </div>
         <div className="mt-1.5"><Progress pct={p} color={colorOf(d, i)} /></div>
+        <ScanTicker d={d} now={now} className="mt-1.5" />
       </div>
       <div className="text-right">
         <div className={cn('num text-[15px] font-semibold', tone(p))}>{sgn(p, 2, '%')}</div>
@@ -153,11 +159,24 @@ export function Overview({ snap, now, dual, activeId }: { snap: Snapshot; now: n
   const pulses = usePulses(snap)
   const reduce = useReducedMotion()
   const idx = (d: Desk) => snap.desks.indexOf(d)
-  const bad = snap.desks.filter((d) => d.error || !d.account)
+  const bad = paperDesks(snap.desks).filter((d) => d.error || !d.account)
+  const live = liveDesks(snap.desks)
   const freshly = (id: string) => (pulses[id] || 0) > Date.now() - 2500
   const stag = (k: number) => (reduce ? 0 : 0.04 * k)
   return (
     <div className="space-y-1">
+      {live.length > 0 && (
+        <div className="mb-3 rounded-xl border border-red-500/50 bg-red-500/5 p-2">
+          <div className="flex items-center gap-2 px-1 pt-1">
+            <span className="rounded bg-red-600 px-2 py-0.5 text-[11px] font-bold tracking-wide text-white">REAL MONEY</span>
+            <span className="text-[13px] font-semibold text-red-300">Live Binance USDT-M futures</span>
+          </div>
+          <p className="px-1 pb-2 pt-1 text-[12px] text-zinc-400">Real money since Dec 7 2026, separate from the paper desks below and not in the paper totals. Read-only; no controls.</p>
+          <Card className="p-1">
+            {live.map((d, k) => <LiveRow key={d.id} d={d} snap={snap} now={now} i={idx(d)} active={activeId === d.id} pulse={freshly(d.id)} delay={stag(k)} />)}
+          </Card>
+        </div>
+      )}
       <RaceChart snap={snap} compact={dual} />
       {!dual && (
         <>
@@ -168,6 +187,7 @@ export function Overview({ snap, now, dual, activeId }: { snap: Snapshot; now: n
         </>
       )}
       <SectionTitle>Standings</SectionTitle>
+      <p className="px-1 pb-2 text-[12px] text-zinc-500">Paper desks only. Equity incl. unrealized, vs each desk&apos;s start (150 USDT since the Dec 8 reset). The real-money desk is listed separately at the top and is not in this total.</p>
       <Card className="p-1">
         {ranked.map((d, k) => <DeskRow key={d.id} d={d} snap={snap} now={now} rank={k + 1} i={idx(d)} active={activeId === d.id} pulse={freshly(d.id)} delay={stag(k)} />)}
         {bad.map((d) => (
@@ -176,7 +196,41 @@ export function Overview({ snap, now, dual, activeId }: { snap: Snapshot; now: n
           </a>
         ))}
       </Card>
-      <p className="px-1 pt-3 text-[12px] leading-relaxed text-zinc-600">Each desk is its own 1,000 USDT paper pool racing to 2,000. Paper trading only, read-only. Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" className="underline underline-offset-4">TradingView</a>.</p>
+      <p className="px-1 pt-3 text-[12px] leading-relaxed text-zinc-600">Each paper desk is its own 150 USDT paper pool racing to 300, filled and sized like the real-money desk. The real-money desk is separate. Read-only. Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" className="underline underline-offset-4">TradingView</a>.</p>
     </div>
   )
 }
+
+function LiveRow({ d, snap, now, i, active, pulse, delay = 0 }: { d: Desk; snap: Snapshot; now: number; i: number; active?: boolean; pulse?: boolean; delay?: number }) {
+  const p = pctOf(d)
+  const mode = liveModeOf(d)
+  const f = freshOf(d, snap, now)
+  return (
+    <motion.a
+      href={'/grokdesk/' + encodeURIComponent(d.id)}
+      onClick={onLink}
+      initial={delay ? { opacity: 0, y: 6 } : false}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.25, delay }}
+      className={cn('flex min-h-14 items-start gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors hover:bg-white/5', active && 'bg-white/5', pulse && 'ring-1 ring-amber-400/40')}
+    >
+      <Dot live={f.live} />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <DeskName d={d} className="font-medium text-zinc-200" badgeShown={!!mode} />
+          {mode && <Badge tone={mode === 'LIVE' ? 'bad' : mode === 'TESTNET' ? 'warn' : 'neutral'}>{mode}</Badge>}
+          {f.flag && <Badge tone="bad">{f.flag}</Badge>}
+          {d.error && <Badge tone="bad">no data</Badge>}
+        </div>
+        <div className="text-[12px] text-zinc-500">{d.account?.open_positions ?? 0} open · {d.account?.closed_trades ?? 0} closed · fees {nf(d.account?.fees_paid, 2)}</div>
+        <ScanTicker d={d} now={now} className="mt-1.5" />
+      </div>
+      <div className="text-right">
+        <div className={cn('num text-[15px] font-semibold', tone(p))}>{sgn(p, 2, '%')}</div>
+        <div className="num text-[12px] text-zinc-500">{nf(d.account?.equity, 2)} / {nf(d.account?.initial_equity, 2)}</div>
+      </div>
+      <ChevronRight className="size-4 text-zinc-600" />
+    </motion.a>
+  )
+}
+

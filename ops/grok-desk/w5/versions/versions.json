@@ -1,0 +1,14 @@
+{
+ "versions": [
+  {
+   "n": 1,
+   "name": "w5_strict_3pct run 1",
+   "config_name": "w5_strict_3pct",
+   "config_hash": "5cfe1961d3bc",
+   "started_ms": 1796437216000,
+   "start_equity": 1000.0,
+   "ended_ms": null,
+   "note": "W5-only desk start: W5 wick>=3 ATR, vol>=10x, stop 4 ATR, 3% risk, 5m, 10 slots, 1000 USDT paper"
+  }
+ ]
+}

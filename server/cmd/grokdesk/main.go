@@ -114,6 +114,16 @@ func main() {
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			fatal(err)
 		}
+	case "btc-trend":
+		// dry run of rules.btc_trend_size: reads BTC 1h klines (one call, ban-aware), prints the multipliers, trades nothing.
+		lg := log.New(os.Stderr, "", log.LstdFlags|log.LUTC)
+		d, err := grokdesk.OpenReadOnly(cfg, lg)
+		if err != nil {
+			fatal(err)
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(d.BTCTrendDryRun(context.Background()))
 	case "kill":
 		if err := os.WriteFile(cfg.KillFile, []byte("manual\n"), 0o644); err != nil {
 			fatal(err)

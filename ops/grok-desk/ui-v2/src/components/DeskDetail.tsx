@@ -3,7 +3,9 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { EquityChart, RANGES, valueAt, type Range } from '@/components/charts'
 import { NumberTicker } from '@/components/ui/number-ticker'
 import { Badge, Card, Dot, Progress, Segmented, SectionTitle } from '@/components/ui/primitives'
-import { baseOf, colorOf, curveOf, dur, freshOf, isn, longName, maxDD, nf, pctOf, px, sgn, startOf, tone, when, ago, type Desk, type Position, type Snapshot, type Trade } from '@/lib/data'
+import { MODES, ago, baseOf, colorOf, curveFor, dur, equityNow, freshOf, isLive, isn, liveModeOf, longName, deskName, closeReasonText, maxDD, nf, pctNow, pctOf, px, sgn, startOf, tone, useEquityMode, when, type Desk, type Position, type Snapshot, type Trade } from '@/lib/data'
+import { ScanFresh, ScanTicker } from '@/components/ScanTicker'
+import { DeskName } from '@/components/DeskName'
 import { onLink } from '@/lib/router'
 import { cn } from '@/lib/utils'
 
@@ -18,17 +20,29 @@ function Stat({ k, v, cls }: { k: string; v: React.ReactNode; cls?: string }) {
   )
 }
 
+/** Price move % since entry (P/L over entry notional, before leverage). Falls back to deriving it from P/L and size. */
+function pricePct(p: Position): number | null {
+  if (isn(p.pnl_price_pct)) return p.pnl_price_pct
+  const notional = isn(p.notional) && p.notional > 0 ? p.notional : isn(p.qty) && isn(p.entry) ? Math.abs(p.qty) * p.entry : null
+  if (isn(p.unrealized_pnl) && notional) return (100 * p.unrealized_pnl) / notional
+  if (isn(p.roe_pct) && isn(p.leverage) && p.leverage > 0) return p.roe_pct / p.leverage
+  return null
+}
+
 function PositionCard({ p }: { p: Position }) {
   const held = isn(p.held_mins) ? p.held_mins : isn(p.open_time) ? (Date.now() - p.open_time) / 60000 : null
   const reason = String(p.reason || '')
   return (
     <div data-pos className="rounded-xl bg-white/[0.03] px-3.5 py-3">
-      <div className="flex items-baseline justify-between gap-3">
-        <div className="min-w-0 truncate text-[15px] font-semibold">{p.symbol} <span className={cn('ml-1 text-[12px] font-medium', p.side === 'long' ? 'text-emerald-300/80' : 'text-rose-300/80')}>{p.side}{isn(p.leverage) ? ' ' + p.leverage + 'x' : ''}</span></div>
-        <div className={cn('num text-[15px] font-semibold', tone(p.unrealized_pnl))}>{sgn(p.unrealized_pnl, 2)} <span className="text-[12px]">{sgn(p.roe_pct, 1, '%')}</span></div>
+      <div className="min-w-0 truncate text-[15px] font-semibold">{p.symbol} <span className={cn('ml-1 text-[12px] font-medium', p.side === 'long' ? 'text-emerald-300/80' : 'text-rose-300/80')}>{p.side}{isn(p.leverage) ? ' ' + p.leverage + 'x' : ''}</span></div>
+      <div data-pnl className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span className="text-[12px] text-zinc-500">P/L</span>
+        <span className={cn('num text-[15px] font-semibold', tone(p.unrealized_pnl))}>{isn(p.unrealized_pnl) ? sgn(p.unrealized_pnl, 2) + ' USDT' : '—'}</span>
+        {isn(pricePct(p)) && <span className={cn('num text-[12px]', tone(pricePct(p)))}>{sgn(pricePct(p), 2, '%') + ' price'}</span>}
+        {isn(p.leverage) && p.leverage > 1 && <span className={cn('num text-[12px]', tone(p.roe_pct))}>{isn(p.roe_pct) ? '· ROE ' + sgn(p.roe_pct, 1, '%') : ''}</span>}
       </div>
       <div className="num mt-1.5 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[12px] text-zinc-400">
-        <span>Entry {px(p.entry)}</span><span>Mark {px(p.mark)}</span>
+        <span>Entry {px(p.entry)}</span><span>Mark {isn(p.mark) ? px(p.mark) : '—'}</span>
         <span>Stop {px(p.stop)}</span><span>Target {px(p.take)}</span>
         <span>Size {nf(p.notional, 0)}</span><span>Held {dur(held)}</span>
       </div>
@@ -38,13 +52,14 @@ function PositionCard({ p }: { p: Position }) {
 }
 
 function TradeRow({ t }: { t: Trade }) {
-  const held = isn(t.close_time) && isn(t.open_time) ? (t.close_time - t.open_time) / 60000 : null
+  // open_time 0 = unknown (live-c round trips before the poller attached it): hide the held time instead of showing ~20,000 days.
+  const held = isn(t.close_time) && isn(t.open_time) && t.open_time > 0 && t.open_time <= t.close_time ? (t.close_time - t.open_time) / 60000 : null
   return (
     <div className="flex min-h-14 items-center gap-3 border-b border-white/5 px-3.5 py-2.5 last:border-0">
       <span className={cn('h-8 w-1 shrink-0 rounded-full', t.net_pnl >= 0 ? 'bg-up' : 'bg-down')} />
       <div className="min-w-0 flex-1">
         <div className="truncate text-[14px] font-medium">{t.symbol} <span className="text-[12px] text-zinc-500">{t.side}</span></div>
-        <div className="truncate text-[12px] text-zinc-500">{String(t.reason || '').replace(/_/g, ' ')} · {dur(held)} · {when(t.close_time)}</div>
+        <div className="truncate text-[12px] text-zinc-500">{[closeReasonText(t), held != null ? dur(held) : '', when(t.close_time)].filter(Boolean).join(' · ')}</div>
       </div>
       <div className={cn('num text-[14px] font-semibold', tone(t.net_pnl))}>{sgn(t.net_pnl, 2)}</div>
     </div>
@@ -60,7 +75,7 @@ export function DeskSwitcher({ snap, id }: { snap: Snapshot; id: string }) {
           <a key={d.id} href={'/grokdesk/' + encodeURIComponent(d.id)} onClick={onLink} aria-current={on ? 'page' : undefined}
             className={cn('relative flex min-h-10 shrink-0 items-center gap-2 rounded-full px-3.5 text-[13px] ring-1 transition-colors', on ? 'bg-white/10 text-zinc-50 ring-white/15' : 'text-zinc-400 ring-white/[0.06]')}>
             <span className="size-2 rounded-full" style={{ background: colorOf(d, i) }} />
-            {String(d.label || d.id).replace(/\s*\(.*\)\s*$/, '').replace(/^Desk (\d+):.*$/, 'D$1').replace(/ desk$/i, '')}
+            {deskName(d)}
             <span className={cn('num text-[12px]', tone(p))}>{sgn(p, 1, '%')}</span>
           </a>
         )
@@ -74,13 +89,14 @@ export function DeskDetail({ snap, id, now }: { snap: Snapshot; id: string; now:
   const [range, setRange] = useState<Range>('all')
   const [scrubT, setScrubT] = useState<number | null>(null)
   const [all, setAll] = useState(false)
-  const curve = useMemo(() => (d ? curveOf(d, snap.pushed_at) : []), [d, snap])
+  const [mode, setMode] = useEquityMode()
+  const curve = useMemo(() => (d ? curveFor(d, snap.pushed_at, mode) : []), [d, snap, mode])
   if (!d) return <div className="py-16 text-center text-zinc-500">No desk called “{id}” in the latest snapshot. <a className="underline" href="/grokdesk/all" onClick={onLink}>Back to overview</a></div>
   const i = snap.desks.indexOf(d), f = freshOf(d, snap, now)
   if (d.error || !d.account) return <div className="py-16 text-center text-zinc-500"><Dot live={false} /> {longName(d)}: no data ({d.error || 'empty'})</div>
   const a = d.account, V = d.version || {}, st = d.status || {}, s0 = startOf(d), b = baseOf(d), p = pctOf(d)
   const sp = scrubT != null ? valueAt(curve, scrubT) : null
-  const shownEq = sp ? sp.equity : a.equity!, shownPct = sp ? 100 * (sp.equity / b - 1) : p
+  const shownEq = sp ? sp.equity : (equityNow(d, mode) ?? a.equity!), shownPct = sp ? 100 * (sp.equity / b - 1) : pctNow(d, mode)
   const T = [...(d.trades || [])].sort((x, y) => (y.close_time || 0) - (x.close_time || 0))
   const P = [...(d.positions || [])].sort((x, y) => (y.open_time || 0) - (x.open_time || 0))
   const nTr = isn(d.closed_trades_version) ? d.closed_trades_version : T.length
@@ -90,9 +106,13 @@ export function DeskDetail({ snap, id, now }: { snap: Snapshot; id: string; now:
     <motion.div key={d.id} className="@container" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
       <div className="flex items-center gap-2 px-1 pt-2">
         <span className="size-2.5 rounded-full" style={{ background: colorOf(d, i) }} />
-        <motion.h1 layoutId={'desk-name-' + d.id} className="truncate text-[17px] font-semibold">{longName(d)}</motion.h1>
+        <h1 className="flex min-w-0 text-[17px] font-semibold"><DeskName d={d} badgeShown={isLive(d) && !!liveModeOf(d)} /></h1>
+        {isLive(d) && liveModeOf(d) && <Badge tone={liveModeOf(d) === 'LIVE' ? 'bad' : liveModeOf(d) === 'TESTNET' ? 'warn' : 'neutral'}>{liveModeOf(d)}</Badge>}
         {f.flag && <Badge tone="bad">{f.flag}</Badge>}
-        <span className="ml-auto flex items-center gap-1.5 text-[12px] text-zinc-500"><Dot live={f.live} />{f.live ? ago(f.ageMs) : f.text}</span>
+        <span className="ml-auto flex shrink-0 flex-col items-end gap-0.5 whitespace-nowrap text-[12px] text-zinc-500 sm:flex-row sm:items-center sm:gap-2">
+          <span className="inline-flex items-center gap-1.5"><Dot live={f.live} />{f.live ? ago(f.ageMs) : f.text}</span>
+          <ScanFresh d={d} now={now} />
+        </span>
       </div>
       <div className="px-1 text-[12px] text-zinc-500">{d.strategy}</div>
       <div className="px-1 pt-4">
@@ -102,13 +122,16 @@ export function DeskDetail({ snap, id, now }: { snap: Snapshot; id: string; now:
         </div>
         <div className="mt-1.5 flex items-center gap-2 text-[14px]">
           <span className={cn('num font-medium', tone(shownPct))}>{sgn(shownEq - b, 2)} ({sgn(shownPct, 2, '%')})</span>
-          <AnimatePresence mode="wait"><motion.span key={sp ? 's' : 'n'} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="text-zinc-500">{sp ? when(sp.t) : 'vs ' + nf(b, 0) + ' start'}</motion.span></AnimatePresence>
+          <AnimatePresence mode="wait"><motion.span key={sp ? 's' : 'n'} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="text-zinc-500">{sp ? when(sp.t) : 'vs ' + nf(b, 0) + ' start · ' + (mode === 'realized' ? 'realized only' : 'incl. unrealized')}</motion.span></AnimatePresence>
         </div>
       </div>
       <Card className="mt-4 overflow-hidden">
         <motion.div initial={{ clipPath: 'inset(0 100% 0 0)', opacity: 0.35 }} animate={{ clipPath: 'inset(0 0% 0 0)', opacity: 1 }} transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}>
-          <EquityChart desk={d} snap={snap} range={range} onScrub={setScrubT} height={360} />
+          <EquityChart desk={d} snap={snap} range={range} mode={mode} onScrub={setScrubT} height={360} />
         </motion.div>
+        <div className="flex items-center justify-between gap-2 border-t border-white/5 px-3 py-2">
+          <Segmented id="desk-mode" value={mode} options={MODES} onChange={setMode} className="w-full justify-between @lg:w-auto" />
+        </div>
         <div className="flex items-center justify-between gap-2 border-t border-white/5 px-3 py-2">
           <div className="hidden gap-3 text-[11px] text-zinc-500 @lg:flex"><span>Equity + trades</span><span>Drawdown</span><span>PnL per trade</span></div>
           <Segmented id={'desk-range'} value={range} options={RANGES} onChange={setRange} className="w-full justify-between @lg:w-auto" />
@@ -128,6 +151,10 @@ export function DeskDetail({ snap, id, now }: { snap: Snapshot; id: string; now:
         <Stat k="Win rate" v={wr == null ? '–' : nf(wr, 0) + '%'} />
         <Stat k="Fees paid" v={nf(a.fees_paid, 2)} />
       </div>
+      <Card className="mt-4 px-3.5 py-3">
+        <div className="mb-1.5 text-[12px] font-medium text-zinc-400">Last coins scanned</div>
+        <ScanTicker d={d} now={now} />
+      </Card>
       <SectionTitle right={<span className="text-[12px] text-zinc-500">{P.length}</span>}>Open positions</SectionTitle>
       {P.length ? <div className="grid gap-2 @3xl:grid-cols-2">{P.map((x) => <PositionCard key={x.symbol + x.open_time} p={x} />)}</div> : <Card className="px-4 py-5 text-sm text-zinc-500">No open positions.</Card>}
       <SectionTitle right={<span className="text-[12px] text-zinc-500">{nTr}</span>}>Closed trades</SectionTitle>
