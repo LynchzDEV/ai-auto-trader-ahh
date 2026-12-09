@@ -16,6 +16,7 @@ def write_uni(syms, age_ms=0):
 def mk_desk():
     d = os.path.join(TMP, "desk"); shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
     cfg = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "desk5", "desk.json"))); cfg.pop("port", None)
+    cfg.pop("realism", None)   # these AT-20 tests check the universe guard only; the pass-43 realism model needs exchange filters in the universe file
     json.dump(cfg, open(os.path.join(d, "desk.json"), "w"))
     return E.Desk(d)
 
