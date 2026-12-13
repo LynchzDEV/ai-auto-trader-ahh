@@ -58,6 +58,66 @@ func TestFundingAndPessimisticStop(t *testing.T) {
 	}
 }
 
+// Inside a bar, price leaves the open continuously, so the stop fills when it
+// sits between the open and liquidation. A gap through liquidation still
+// liquidates at the open; a gap through the stop but short of liquidation
+// stops at the open.
+func TestIntrabarStopBeforeLiquidation(t *testing.T) {
+	tests := []struct {
+		name       string
+		side       string
+		stop, take float64
+		liq        float64
+		open, high float64
+		low        float64
+		reason     string
+		exit       float64
+	}{
+		{"long both crossed", "long", 96, 0, 94, 100, 101, 90, "stop_loss", 96},
+		{"long 20x stop inside liq", "long", 95.95, 0, 95.5, 97, 98, 94, "stop_loss", 95.95},
+		{"long gap past liq", "long", 96, 0, 94, 93, 100, 90, "liquidation", 93},
+		{"long gap past stop", "long", 96, 0, 94, 95, 100, 90, "stop_loss", 95},
+		{"long liq nearer", "long", 90, 0, 95, 100, 101, 88, "liquidation", 95},
+		{"long no stop", "long", 0, 0, 95, 100, 101, 90, "liquidation", 95},
+		{"long stop before target", "long", 96, 110, 94, 100, 112, 90, "stop_loss", 96},
+
+		{"short both crossed", "short", 104, 0, 108, 100, 110, 99, "stop_loss", 104},
+		{"short 20x stop inside liq", "short", 104.05, 0, 104.5, 103, 106, 102, "stop_loss", 104.05},
+		{"short gap past liq", "short", 104, 0, 106, 108, 110, 100, "liquidation", 108},
+		{"short gap past stop", "short", 104, 0, 108, 105, 112, 100, "stop_loss", 105},
+		{"short liq nearer", "short", 110, 0, 106, 100, 112, 99, "liquidation", 106},
+		{"short no stop", "short", 0, 0, 106, 100, 110, 99, "liquidation", 106},
+		{"short stop before target", "short", 104, 90, 108, 100, 112, 88, "stop_loss", 104},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			b := NewBroker(10000, 0, 0)
+			b.Positions["XUSDT"] = &Position{
+				Symbol: "XUSDT", Side: tc.side, Qty: 1, Entry: 100,
+				Margin: 10, Stop: tc.stop, Take: tc.take, Liq: tc.liq,
+			}
+			tr, err := b.Intrabar("XUSDT", tc.open, tc.high, tc.low, 2)
+			if err != nil || tr == nil || tr.Reason != tc.reason || tr.Exit != tc.exit {
+				t.Fatalf("got reason %q exit %v err %v, want %s at %v", reasonOf(tr), exitOf(tr), err, tc.reason, tc.exit)
+			}
+		})
+	}
+}
+
+func reasonOf(tr *Trade) string {
+	if tr == nil {
+		return ""
+	}
+	return tr.Reason
+}
+
+func exitOf(tr *Trade) float64 {
+	if tr == nil {
+		return 0
+	}
+	return tr.Exit
+}
+
 func TestRiskDailyLossKillAndMaxPositions(t *testing.T) {
 	limits := Limits{
 		MaxPositionPct: 50, MaxOpenPositions: 1, DailyLossPct: 3,

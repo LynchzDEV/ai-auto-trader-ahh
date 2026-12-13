@@ -400,8 +400,10 @@ func (d *Desk) managePosition(sym string, closed []feed.Candle, now time.Time) {
 	}
 	nowMS := now.UnixMilli()
 	// Live mark checks (covers the entry bar and the gap to the forming bar).
-	// rules.min_leverage desks (paper hf20x): the stop can sit beyond the liquidation price, so the
-	// liquidation is checked first, like the closed-bar path (paper.stopExitThrough). Off by default.
+	// A mark has no open/high/low path. rules.min_leverage desks (paper hf20x) treat a
+	// print at or through liquidation as a gap and liquidate, because a wide stop can
+	// sit beyond liquidation. Off by default: other desks still stop first. Closed bars
+	// use paper.stopExitThrough, which fills the stop when it is closer to the open.
 	liqBeyondStop := d.C.Rules.MinLeverage > 0 && pos.Liq > 0 &&
 		((pos.Side == "long" && px <= pos.Liq) || (pos.Side == "short" && px >= pos.Liq))
 	switch {

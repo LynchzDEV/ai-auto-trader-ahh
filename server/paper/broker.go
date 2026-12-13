@@ -475,14 +475,12 @@ func stopExitThrough(pos *Position, open, high, low, thr float64) (float64, stri
 		if TakeHit("long", pos.Take, open, thr) { // AT-17: a gap through the target at the open fills first
 			return open, "take_profit", true
 		}
-		if pos.Stop > 0 && pos.Stop >= pos.Liq && low <= pos.Stop { // AT-17: stop sits between open and liquidation
-			return pos.Stop, "stop_loss", true
-		}
-		if pos.Liq > 0 && low <= pos.Liq {
-			return pos.Liq, "liquidation", true
-		}
-		if pos.Stop > 0 && low <= pos.Stop {
-			return pos.Stop, "stop_loss", true
+		// The open has not gapped through the stop or liquidation. Price falls
+		// from the open, so the higher level is first: the stop when it lies
+		// between the open and liquidation, and liquidation only when it is
+		// closer or there is no stop.
+		if px, reason, ok := nearerAdverse(pos, low, true); ok {
+			return px, reason, true
 		}
 		if TakeHit("long", pos.Take, high, thr) {
 			return pos.Take, "take_profit", true
@@ -498,17 +496,42 @@ func stopExitThrough(pos *Position, open, high, low, thr float64) (float64, stri
 	if TakeHit("short", pos.Take, open, thr) { // AT-17: a gap through the target at the open fills first
 		return open, "take_profit", true
 	}
-	if pos.Stop > 0 && (pos.Liq <= 0 || pos.Stop <= pos.Liq) && high >= pos.Stop { // AT-17: stop sits between open and liquidation
-		return pos.Stop, "stop_loss", true
-	}
-	if pos.Liq > 0 && high >= pos.Liq {
-		return pos.Liq, "liquidation", true
-	}
-	if pos.Stop > 0 && high >= pos.Stop {
-		return pos.Stop, "stop_loss", true
+	// The open has not gapped through the stop or liquidation. Price rises
+	// from the open, so the lower level is first.
+	if px, reason, ok := nearerAdverse(pos, high, false); ok {
+		return px, reason, true
 	}
 	if TakeHit("short", pos.Take, low, thr) {
 		return pos.Take, "take_profit", true
+	}
+	return 0, "", false
+}
+
+// nearerAdverse is the stop or liquidation price reaches first while travelling
+// from the open to extreme. down is a long (extreme is the bar's low). The
+// caller has already returned if the open gapped through either level, so both
+// levels that exist sit on the adverse side of the open. The stop fills when it
+// is nearer (the normal case: it lies between the open and liquidation).
+// Liquidation fills when it is nearer, or there is no stop.
+func nearerAdverse(pos *Position, extreme float64, down bool) (float64, string, bool) {
+	var stopHit, liqHit bool
+	if down {
+		stopHit = pos.Stop > 0 && extreme <= pos.Stop
+		liqHit = pos.Liq > 0 && extreme <= pos.Liq
+	} else {
+		stopHit = pos.Stop > 0 && extreme >= pos.Stop
+		liqHit = pos.Liq > 0 && extreme >= pos.Liq
+	}
+	// Closer to the open: higher price for a long, lower price for a short.
+	stopCloser := pos.Stop > 0 && (pos.Liq <= 0 || (down && pos.Stop >= pos.Liq) || (!down && pos.Stop <= pos.Liq))
+	if stopHit && stopCloser {
+		return pos.Stop, "stop_loss", true
+	}
+	if liqHit {
+		return pos.Liq, "liquidation", true
+	}
+	if stopHit {
+		return pos.Stop, "stop_loss", true
 	}
 	return 0, "", false
 }
