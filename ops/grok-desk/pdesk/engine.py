@@ -513,7 +513,7 @@ class Desk:
             with open(os.path.join(self.d, "state", "ledger_notes.jsonl"), "a") as f: f.write(json.dumps(note) + "\n")
             self.save()
     def manage(self):
-        """Every minute: stops/targets/trailing on closed 1m bars (stop first), max hold, funding."""
+        """Every minute: stops/targets/trailing on closed 1m bars (stop first), optional adverse cut, max hold, funding."""
         L = self.L; t = now_ms()
         R = real_cfg(self.cfg); thr = (R["tp_through_bps"] / 1e4) if R else 0.0   # pass 43: TP limit needs a trade-through
         self.markout_non_binance()
@@ -548,6 +548,9 @@ class Desk:
                         if (d == 1 and ns > p["stop"]) or (d == -1 and ns < p["stop"]): p["stop"] = ns
                 p["last_1m"] = ot + 60_000
                 L["marks"][p["symbol"]] = c
+                acm = float(self.cfg.get("adverse_cut_mins", 0) or 0)   # Go roll's adverse cut (pass 48); off unless set in desk.json
+                if acm > 0 and p.get("sl_pct") and ot + 60_000 - p["open_time"] >= acm * 60_000 and d * (p["entry"] - c) / p["entry"] >= float(self.cfg.get("adverse_cut_r", 0.5)) * p["sl_pct"]:
+                    self.close_pos(p, c, "rule_adverse_cut"); done = True; break
                 if ot + 60_000 - p["open_time"] >= p["max_hold_ms"]:
                     self.close_pos(p, c, "max_hold"); done = True; break
             if done: continue
